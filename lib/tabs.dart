@@ -61,6 +61,38 @@ class ChatsTab extends StatelessWidget {
     await _db.child('chats').child(chatId).remove();
   }
 
+  void _confirmDeleteChat(
+      BuildContext context, String peerPhone, String peerName) {
+    showDialog(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: Text('Delete Chat with $peerName?'),
+        content: const Text(
+            'This will remove the chat from your list and delete all messages.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () async {
+              Navigator.pop(dialogCtx);
+              final list = [myPhone, peerPhone]..sort();
+              final chatId = '${list[0]}_${list[1]}';
+              await _db
+                  .child('recent_chats')
+                  .child(myPhone)
+                  .child(peerPhone)
+                  .remove();
+              await _db.child('chats').child(chatId).remove();
+            },
+            child: const Text('Delete', style: TextStyle(color: Colors.red)),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -203,9 +235,24 @@ class ChatsTab extends StatelessWidget {
                                 const TextStyle(fontWeight: FontWeight.bold)),
                         subtitle: Text(lastMsg,
                             maxLines: 1, overflow: TextOverflow.ellipsis),
-                        trailing: Text(timeStr,
-                            style: TextStyle(
-                                fontSize: 12, color: Colors.grey[500])),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(timeStr,
+                                style: TextStyle(
+                                    fontSize: 12, color: Colors.grey[500])),
+                            const SizedBox(width: 4),
+                            IconButton(
+                              icon: const Icon(Icons.delete_outline,
+                                  color: Colors.redAccent, size: 22),
+                              tooltip: 'Delete Chat',
+                              onPressed: () => _confirmDeleteChat(
+                                  context, peerPhone, peerName),
+                            ),
+                          ],
+                        ),
+                        onLongPress: () =>
+                            _confirmDeleteChat(context, peerPhone, peerName),
                         onTap: () {
                           Navigator.push(
                             context,
@@ -250,6 +297,42 @@ class _FriendsTabState extends State<FriendsTab> {
       FirebaseDatabase.instanceFor(app: Firebase.app(), databaseURL: kDbUrl)
           .ref();
 
+  void _confirmDeleteFriend(String peerPhone, String peerName) {
+    showDialog(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: Text('Delete $peerName?'),
+        content: const Text(
+            'Do you want to remove this friend from your list and delete your chat history?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () async {
+              Navigator.pop(dialogCtx);
+              final list = [widget.myPhone, peerPhone]..sort();
+              final chatId = '${list[0]}_${list[1]}';
+              await _db
+                  .child('deleted_friends')
+                  .child(widget.myPhone)
+                  .child(peerPhone)
+                  .set(true);
+              await _db
+                  .child('recent_chats')
+                  .child(widget.myPhone)
+                  .child(peerPhone)
+                  .remove();
+              await _db.child('chats').child(chatId).remove();
+            },
+            child: const Text('Delete', style: TextStyle(color: Colors.red)),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -274,113 +357,142 @@ class _FriendsTabState extends State<FriendsTab> {
         ),
         Expanded(
           child: StreamBuilder(
-            stream: _db.child('users').onValue,
-            builder: (context, AsyncSnapshot<DatabaseEvent> snapshot) {
-              if (!snapshot.hasData) {
-                return const Center(child: CircularProgressIndicator());
-              }
-              final raw = snapshot.data!.snapshot.value;
-              if (raw == null) {
-                return const Center(child: Text('No users found yet.'));
-              }
-              final usersMap = Map.from(raw as Map);
-              final users = usersMap.values
-                  .map((e) => Map.from(e as Map))
-                  .where((u) => u['phone'] != widget.myPhone)
-                  .where((u) {
-                final n = (u['name'] ?? '').toString().toLowerCase();
-                final p = u['hideNumber'] == true
-                    ? ''
-                    : (u['phone'] ?? '').toString();
-                return n.contains(_search) || p.contains(_search);
-              }).toList();
-
-              if (users.isEmpty) {
-                return const Center(child: Text('No friends found.'));
+            stream: _db.child('deleted_friends').child(widget.myPhone).onValue,
+            builder: (context, AsyncSnapshot<DatabaseEvent> delSnap) {
+              final deletedSet = <String>{};
+              if (delSnap.hasData && delSnap.data!.snapshot.value != null) {
+                final delMap = Map.from(delSnap.data!.snapshot.value as Map);
+                deletedSet.addAll(delMap.keys.map((e) => e.toString()));
               }
 
-              return ListView.separated(
-                itemCount: users.length,
-                separatorBuilder: (_, __) => const Divider(height: 1),
-                itemBuilder: (context, index) {
-                  final u = users[index];
-                  final peerPhone = u['phone'].toString();
-                  final peerName = u['name'].toString();
-                  final isOnline = u['online'] == true;
-                  final hideNum = u['hideNumber'] == true;
-                  final photoB64 = (u['photoBase64'] ?? '').toString();
+              return StreamBuilder(
+                stream: _db.child('users').onValue,
+                builder: (context, AsyncSnapshot<DatabaseEvent> snapshot) {
+                  if (!snapshot.hasData) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+                  final raw = snapshot.data!.snapshot.value;
+                  if (raw == null) {
+                    return const Center(child: Text('No users found yet.'));
+                  }
+                  final usersMap = Map.from(raw as Map);
+                  final users = usersMap.values
+                      .map((e) => Map.from(e as Map))
+                      .where((u) =>
+                          u['phone'] != widget.myPhone &&
+                          !deletedSet.contains(u['phone'].toString()))
+                      .where((u) {
+                    final n = (u['name'] ?? '').toString().toLowerCase();
+                    final p = u['hideNumber'] == true
+                        ? ''
+                        : (u['phone'] ?? '').toString();
+                    return n.contains(_search) || p.contains(_search);
+                  }).toList();
 
-                  return ListTile(
-                    leading: Stack(
-                      children: [
-                        CircleAvatar(
-                          radius: 24,
-                          backgroundColor: kPrimaryBlue,
-                          backgroundImage: photoB64.isNotEmpty
-                              ? MemoryImage(base64Decode(photoB64))
-                              : null,
-                          child: photoB64.isEmpty
-                              ? Text(
-                                  peerName.isNotEmpty
-                                      ? peerName[0].toUpperCase()
-                                      : '?',
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 18,
-                                  ),
-                                )
-                              : null,
-                        ),
-                        Positioned(
-                          right: 0,
-                          bottom: 0,
-                          child: Container(
-                            width: 14,
-                            height: 14,
-                            decoration: BoxDecoration(
-                              color: isOnline ? Colors.green : Colors.red,
-                              shape: BoxShape.circle,
-                              border: Border.all(color: Colors.white, width: 2),
+                  if (users.isEmpty) {
+                    return const Center(child: Text('No friends found.'));
+                  }
+
+                  return ListView.separated(
+                    itemCount: users.length,
+                    separatorBuilder: (_, __) => const Divider(height: 1),
+                    itemBuilder: (context, index) {
+                      final u = users[index];
+                      final peerPhone = u['phone'].toString();
+                      final peerName = u['name'].toString();
+                      final isOnline = u['online'] == true;
+                      final hideNum = u['hideNumber'] == true;
+                      final photoB64 = (u['photoBase64'] ?? '').toString();
+
+                      return ListTile(
+                        leading: Stack(
+                          children: [
+                            CircleAvatar(
+                              radius: 24,
+                              backgroundColor: kPrimaryBlue,
+                              backgroundImage: photoB64.isNotEmpty
+                                  ? MemoryImage(base64Decode(photoB64))
+                                  : null,
+                              child: photoB64.isEmpty
+                                  ? Text(
+                                      peerName.isNotEmpty
+                                          ? peerName[0].toUpperCase()
+                                          : '?',
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 18,
+                                      ),
+                                    )
+                                  : null,
                             ),
-                          ),
+                            Positioned(
+                              right: 0,
+                              bottom: 0,
+                              child: Container(
+                                width: 14,
+                                height: 14,
+                                decoration: BoxDecoration(
+                                  color: isOnline ? Colors.green : Colors.red,
+                                  shape: BoxShape.circle,
+                                  border:
+                                      Border.all(color: Colors.white, width: 2),
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
-                      ],
-                    ),
-                    title: Text(peerName,
-                        style: const TextStyle(fontWeight: FontWeight.bold)),
-                    subtitle: Row(
-                      children: [
-                        Container(
-                          width: 8,
-                          height: 8,
-                          margin: const EdgeInsets.only(right: 6),
-                          decoration: BoxDecoration(
-                            color: isOnline ? Colors.green : Colors.red,
-                            shape: BoxShape.circle,
-                          ),
+                        title: Text(peerName,
+                            style:
+                                const TextStyle(fontWeight: FontWeight.bold)),
+                        subtitle: Row(
+                          children: [
+                            Container(
+                              width: 8,
+                              height: 8,
+                              margin: const EdgeInsets.only(right: 6),
+                              decoration: BoxDecoration(
+                                color: isOnline ? Colors.green : Colors.red,
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                            Text(
+                              isOnline
+                                  ? 'Online'
+                                  : (hideNum ? 'Hidden Number' : peerPhone),
+                              style: TextStyle(
+                                  color: isOnline ? Colors.green : Colors.grey),
+                            ),
+                          ],
                         ),
-                        Text(
-                          isOnline
-                              ? 'Online'
-                              : (hideNum ? 'Hidden Number' : peerPhone),
-                          style: TextStyle(
-                              color: isOnline ? Colors.green : Colors.grey),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              icon: const Icon(Icons.delete_outline,
+                                  color: Colors.redAccent),
+                              tooltip: 'Delete Friend',
+                              onPressed: () =>
+                                  _confirmDeleteFriend(peerPhone, peerName),
+                            ),
+                            const Icon(Icons.chat, color: kPrimaryBlue),
+                          ],
                         ),
-                      ],
-                    ),
-                    trailing: const Icon(Icons.chat, color: kPrimaryBlue),
-                    onTap: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => ChatScreen(
-                            myPhone: widget.myPhone,
-                            myName: widget.myName,
-                            peerPhone: peerPhone,
-                            peerName: peerName,
-                          ),
-                        ),
+                        onLongPress: () =>
+                            _confirmDeleteFriend(peerPhone, peerName),
+                        onTap: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => ChatScreen(
+                                myPhone: widget.myPhone,
+                                myName: widget.myName,
+                                peerPhone: peerPhone,
+                                peerName: peerName,
+                              ),
+                            ),
+                          );
+                        },
                       );
                     },
                   );
@@ -517,7 +629,7 @@ class SettingsTab extends StatelessWidget {
               leading: const Icon(Icons.info_outline, color: kPrimaryBlue),
               title: const Text('About',
                   style: TextStyle(fontWeight: FontWeight.bold)),
-              subtitle: const Text('Hello Group • Version 1.3.0'),
+              subtitle: const Text('Hello Group • Version 1.4.0'),
               trailing: const Icon(Icons.chevron_right),
               onTap: () {
                 showDialog(
@@ -534,7 +646,7 @@ class SettingsTab extends StatelessWidget {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('Version: 1.3.0',
+                        Text('Version: 1.4.0',
                             style: TextStyle(fontWeight: FontWeight.bold)),
                         SizedBox(height: 8),
                         Text('Organization: Hello Group'),
