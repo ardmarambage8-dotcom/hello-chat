@@ -1,0 +1,435 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+import 'package:flutter/material.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_database/firebase_database.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:open_filex/open_filex.dart';
+import 'package:intl/intl.dart';
+import 'main.dart';
+
+class ChatScreen extends StatefulWidget {
+  final String myPhone;
+  final String myName;
+  final String peerPhone;
+  final String peerName;
+
+  const ChatScreen({
+    super.key,
+    required this.myPhone,
+    required this.myName,
+    required this.peerPhone,
+    required this.peerName,
+  });
+
+  @override
+  State<ChatScreen> createState() => _ChatScreenState();
+}
+
+class _ChatScreenState extends State<ChatScreen> {
+  final _msgCtrl = TextEditingController();
+  final _scrollCtrl = ScrollController();
+  bool _uploading = false;
+
+  DatabaseReference get _db =>
+      FirebaseDatabase.instanceFor(app: Firebase.app(), databaseURL: kDbUrl)
+          .ref();
+
+  String get _chatId {
+    final list = [widget.myPhone, widget.peerPhone]..sort();
+    return '${list[0]}_${list[1]}';
+  }
+
+  Future<void> _sendMessage({
+    required String type,
+    String? text,
+    String? fileBase64,
+    String? fileName,
+  }) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final msgRef = _db.child('chats').child(_chatId).push();
+
+    await msgRef.set({
+      'id': msgRef.key,
+      'sender': widget.myPhone,
+      'senderName': widget.myName,
+      'type': type,
+      'text': text ?? '',
+      'fileBase64': fileBase64 ?? '',
+      'fileName': fileName ?? '',
+      'timestamp': now,
+    });
+
+    final preview = type == 'text'
+        ? (text ?? '')
+        : (type == 'image' ? '📷 Photo එකක් එවා ඇත' : '📄 PDF: $fileName');
+
+    if (widget.myPhone != widget.peerPhone) {
+      await _db
+          .child('recent_chats')
+          .child(widget.myPhone)
+          .child(widget.peerPhone)
+          .set({
+        'peerPhone': widget.peerPhone,
+        'peerName': widget.peerName,
+        'lastMessage': preview,
+        'timestamp': now,
+      });
+
+      await _db
+          .child('recent_chats')
+          .child(widget.peerPhone)
+          .child(widget.myPhone)
+          .set({
+        'peerPhone': widget.myPhone,
+        'peerName': widget.myName,
+        'lastMessage': preview,
+        'timestamp': now,
+      });
+
+      await _db.child('notifications').child(widget.peerPhone).push().set({
+        'senderName': widget.myName,
+        'preview': preview,
+        'timestamp': now,
+      });
+    }
+  }
+
+  Future<void> _sendText() async {
+    final txt = _msgCtrl.text.trim();
+    if (txt.isEmpty) return;
+    _msgCtrl.clear();
+    await _sendMessage(type: 'text', text: txt);
+  }
+
+  Future<void> _pickAndSendPhoto() async {
+    final picker = ImagePicker();
+    final XFile? image = await picker.pickImage(
+      source: ImageSource.gallery,
+      imageQuality: 65,
+      maxWidth: 1280,
+    );
+    if (image == null) return;
+
+    setState(() => _uploading = true);
+    try {
+      final bytes = await image.readAsBytes();
+      if (bytes.length > 2500000) {
+        _snack('Photo එක ඉතා විශාලයි (2.5MB ට අඩු එකක් තෝරන්න).');
+      } else {
+        final b64 = base64Encode(bytes);
+        await _sendMessage(
+          type: 'image',
+          fileBase64: b64,
+          fileName: image.name,
+        );
+      }
+    } catch (e) {
+      _snack('Photo යැවීමේ දෝෂයකි: $e');
+    }
+    if (mounted) setState(() => _uploading = false);
+  }
+
+  Future<void> _pickAndSendPdf() async {
+    final result = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['pdf'],
+    );
+    if (result == null || result.files.single.path == null) return;
+
+    setState(() => _uploading = true);
+    try {
+      final file = File(result.files.single.path!);
+      final bytes = await file.readAsBytes();
+      if (bytes.length > 3500000) {
+        _snack('PDF ගොනුව 3.5MB ට වඩා කුඩා විය යුතුය.');
+      } else {
+        final b64 = base64Encode(bytes);
+        await _sendMessage(
+          type: 'pdf',
+          fileBase64: b64,
+          fileName: result.files.single.name,
+        );
+      }
+    } catch (e) {
+      _snack('PDF යැවීමේ දෝෂයකි: $e');
+    }
+    if (mounted) setState(() => _uploading = false);
+  }
+
+  Future<void> _openPdf(String b64, String fileName) async {
+    try {
+      final bytes = base64Decode(b64);
+      final dir = await getTemporaryDirectory();
+      final file = File('${dir.path}/$fileName');
+      await file.writeAsBytes(bytes);
+      await OpenFilex.open(file.path);
+    } catch (e) {
+      _snack('PDF විවෘත කළ නොහැක: $e');
+    }
+  }
+
+  void _openFullImage(Uint8List bytes) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => Scaffold(
+          backgroundColor: Colors.black,
+          appBar: AppBar(
+            backgroundColor: Colors.black,
+            foregroundColor: Colors.white,
+          ),
+          body: Center(
+            child: InteractiveViewer(child: Image.memory(bytes)),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _snack(String msg) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFFECE5DD),
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF008069),
+        foregroundColor: Colors.white,
+        title: StreamBuilder<DatabaseEvent>(
+          stream: _db.child('users').child(widget.peerPhone).onValue,
+          builder: (context, snap) {
+            bool online = false;
+            if (snap.hasData && snap.data!.snapshot.value != null) {
+              final d =
+                  Map<String, dynamic>.from(snap.data!.snapshot.value as Map);
+              online = d['online'] == true;
+            }
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(widget.peerName, style: const TextStyle(fontSize: 18)),
+                Text(
+                  widget.myPhone == widget.peerPhone
+                      ? 'Saved Messages'
+                      : (online ? 'Online' : widget.peerPhone),
+                  style: const TextStyle(fontSize: 12, color: Colors.white70),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+      body: Column(
+        children: [
+          if (_uploading) const LinearProgressIndicator(),
+          Expanded(
+            child: StreamBuilder<DatabaseEvent>(
+              stream: _db
+                  .child('chats')
+                  .child(_chatId)
+                  .orderByChild('timestamp')
+                  .onValue,
+              builder: (context, snapshot) {
+                if (!snapshot.hasData) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                final raw = snapshot.data!.snapshot.value;
+                if (raw == null) {
+                  return const Center(
+                    child: Text('පළමු පණිවිඩය යවා කතාබහ අරඹන්න! 👋'),
+                  );
+                }
+                final map = Map<String, dynamic>.from(raw as Map);
+                final messages = map.values
+                    .map((e) => Map<String, dynamic>.from(e as Map))
+                    .toList()
+                  ..sort((a, b) =>
+                      (a['timestamp'] ?? 0).compareTo(b['timestamp'] ?? 0));
+
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (_scrollCtrl.hasClients) {
+                    _scrollCtrl.jumpTo(_scrollCtrl.position.maxScrollExtent);
+                  }
+                });
+
+                return ListView.builder(
+                  controller: _scrollCtrl,
+                  padding: const EdgeInsets.all(10),
+                  itemCount: messages.length,
+                  itemBuilder: (context, idx) {
+                    final m = messages[idx];
+                    final isMe = m['sender'] == widget.myPhone;
+                    final type = m['type'] ?? 'text';
+                    final ts = m['timestamp'] ?? 0;
+                    final timeStr = DateFormat('hh:mm a')
+                        .format(DateTime.fromMillisecondsSinceEpoch(ts));
+
+                    return Align(
+                      alignment:
+                          isMe ? Alignment.centerRight : Alignment.centerLeft,
+                      child: GestureDetector(
+                        onLongPress: isMe
+                            ? () {
+                                showDialog(
+                                  context: context,
+                                  builder: (_) => AlertDialog(
+                                    title: const Text('පණිවිඩය මකන්නද?'),
+                                    actions: [
+                                      TextButton(
+                                        onPressed: () => Navigator.pop(context),
+                                        child: const Text('නැත'),
+                                      ),
+                                      TextButton(
+                                        onPressed: () {
+                                          _db
+                                              .child('chats')
+                                              .child(_chatId)
+                                              .child(m['id'])
+                                              .remove();
+                                          Navigator.pop(context);
+                                        },
+                                        child: const Text('මකන්න',
+                                            style:
+                                                TextStyle(color: Colors.red)),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              }
+                            : null,
+                        child: Container(
+                          margin: const EdgeInsets.symmetric(vertical: 4),
+                          padding: const EdgeInsets.all(10),
+                          constraints: BoxConstraints(
+                            maxWidth: MediaQuery.of(context).size.width * 0.75,
+                          ),
+                          decoration: BoxDecoration(
+                            color:
+                                isMe ? const Color(0xFFDCF8C6) : Colors.white,
+                            borderRadius: BorderRadius.circular(12),
+                            boxShadow: const [
+                              BoxShadow(
+                                color: Colors.black12,
+                                blurRadius: 2,
+                                offset: Offset(0, 1),
+                              )
+                            ],
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              if (type == 'text')
+                                Text(
+                                  m['text'] ?? '',
+                                  style: const TextStyle(fontSize: 16),
+                                ),
+                              if (type == 'image') ...[
+                                Builder(builder: (_) {
+                                  final bytes =
+                                      base64Decode(m['fileBase64'] ?? '');
+                                  return GestureDetector(
+                                    onTap: () => _openFullImage(bytes),
+                                    child: ClipRRect(
+                                      borderRadius: BorderRadius.circular(8),
+                                      child: Image.memory(bytes,
+                                          height: 200, fit: BoxFit.cover),
+                                    ),
+                                  );
+                                }),
+                              ],
+                              if (type == 'pdf') ...[
+                                InkWell(
+                                  onTap: () => _openPdf(
+                                      m['fileBase64'] ?? '',
+                                      m['fileName'] ?? 'document.pdf'),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(Icons.picture_as_pdf,
+                                          color: Colors.red, size: 32),
+                                      const SizedBox(width: 8),
+                                      Flexible(
+                                        child: Text(
+                                          m['fileName'] ?? 'PDF Document',
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            decoration:
+                                                TextDecoration.underline,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                              const SizedBox(height: 4),
+                              Text(
+                                timeStr,
+                                style: TextStyle(
+                                    fontSize: 10, color: Colors.grey[600]),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                );
+              },
+            ),
+          ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+            color: Colors.white,
+            child: Row(
+              children: [
+                IconButton(
+                  icon: const Icon(Icons.photo, color: Color(0xFF008069)),
+                  tooltip: 'Photo යවන්න',
+                  onPressed: _uploading ? null : _pickAndSendPhoto,
+                ),
+                IconButton(
+                  icon: const Icon(Icons.picture_as_pdf, color: Colors.red),
+                  tooltip: 'PDF යවන්න',
+                  onPressed: _uploading ? null : _pickAndSendPdf,
+                ),
+                Expanded(
+                  child: TextField(
+                    controller: _msgCtrl,
+                    textInputAction: TextInputAction.send,
+                    onSubmitted: (_) => _sendText(),
+                    decoration: InputDecoration(
+                      hintText: 'පණිවිඩයක් ලියන්න...',
+                      filled: true,
+                      fillColor: Colors.grey[100],
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(24),
+                        borderSide: BorderSide.none,
+                      ),
+                      contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 10),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                CircleAvatar(
+                  backgroundColor: const Color(0xFF008069),
+                  child: IconButton(
+                    icon: const Icon(Icons.send, color: Colors.white),
+                    onPressed: _sendText,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
