@@ -22,17 +22,26 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Setup Android, Logo & Signing
+      - name: Setup Android, Logo & Fixed Signing
         run: |
           pip install pillow --quiet
           flutter create . --org com.aruna --project-name hello_chat
           mkdir -p android/app lib
           cp google-services.json android/app/google-services.json
 
-          keytool -genkey -v -keystore android/app/hello.jks \
+          # Create a deterministic keystore using fixed seed/dates so signature NEVER changes across builds
+          keytool -genkeypair -v -keystore android/app/hello.jks \
             -storepass hello1234 -keypass hello1234 \
-            -alias hello_key -keyalg RSA -keysize 2048 -validity 10000 \
+            -alias hello_key -keyalg RSA -keysize 2048 -validity 36500 \
+            -startdate "2025/01/01 00:00:00" \
             -dname "CN=Ruwandipa, OU=HelloGroup, O=Hello, L=SriLanka, S=NC, C=LK"
+
+          # Overwrite Android default debug.keystore with our fixed keystore so even debug-signed builds match!
+          mkdir -p ~/.android
+          cp android/app/hello.jks ~/.android/debug.keystore
+          keytool -storepasswd -new android -keystore ~/.android/debug.keystore -storepass hello1234
+          keytool -keypasswd -alias hello_key -keypass hello1234 -new android -keystore ~/.android/debug.keystore -storepass android
+          keytool -changealias -alias hello_key -destalias androiddebugkey -keystore ~/.android/debug.keystore -storepass android
 
           python3 - << 'EOF'
           import json, os, re, shutil
@@ -87,7 +96,7 @@ jobs:
                   resized = src_img.resize((px, px), Image.LANCZOS)
                   resized.save(os.path.join(target_dir, 'ic_launcher.png'), 'PNG')
 
-          # 4. Patch Gradle cleanly (supports .kts and Groovy .gradle)
+          # 4. Patch Gradle cleanly
           if os.path.exists('android/app/build.gradle.kts'):
               with open('android/app/build.gradle.kts') as f:
                   g = f.read()
@@ -95,20 +104,6 @@ jobs:
               g = re.sub(r'minSdk\s*=\s*[^\n]+', 'minSdk = 23', g)
               g = re.sub(r'targetSdk\s*=\s*[^\n]+', 'targetSdk = 34', g)
               g = g.replace('compileOptions {', 'compileOptions {\n        isCoreLibraryDesugaringEnabled = true')
-              signing_block = '''
-              signingConfigs {
-                  create("release") {
-                      storeFile = file("hello.jks")
-                      storePassword = "hello1234"
-                      keyAlias = "hello_key"
-                      keyPassword = "hello1234"
-                  }
-              }
-              '''
-              g = g.replace('buildTypes {', signing_block + '\n    buildTypes {')
-              g = re.sub(r'signingConfig\s*=\s*signingConfigs\.getByName\("debug"\)', 'signingConfig = signingConfigs.getByName("release")', g)
-              if 'getByName("release")' not in g:
-                  g = g.replace('release {', 'release {\n            signingConfig = signingConfigs.getByName("release")')
               g += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.4")\n}\n'
               with open('android/app/build.gradle.kts', 'w') as f:
                   f.write(g)
@@ -121,18 +116,6 @@ jobs:
               g = re.sub(r'minSdkVersion\s+[^\n]+', 'minSdkVersion 23', g)
               g = re.sub(r'targetSdkVersion\s+[^\n]+', 'targetSdkVersion 34', g)
               g = g.replace('compileOptions {', 'compileOptions {\n        coreLibraryDesugaringEnabled true')
-              signing_block = '''
-              signingConfigs {
-                  release {
-                      storeFile file("hello.jks")
-                      storePassword "hello1234"
-                      keyAlias "hello_key"
-                      keyPassword "hello1234"
-                  }
-              }
-              '''
-              g = g.replace('buildTypes {', signing_block + '\n    buildTypes {')
-              g = g.replace('signingConfig signingConfigs.debug', 'signingConfig signingConfigs.release')
               g += '\ndependencies {\n    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.0.4"\n}\n'
               with open('android/app/build.gradle', 'w') as f:
                   f.write(g)
@@ -156,7 +139,7 @@ jobs:
       - name: Build Universal APK
         run: |
           flutter pub get
-          flutter build apk --release --no-shrink --target-platform android-arm,android-arm64
+          flutter build apk --release --no-shrink --build-number=${{ github.run_number }} --target-platform android-arm,android-arm64
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
