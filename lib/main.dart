@@ -12,6 +12,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:intl/intl.dart';
+import 'firebase_options.dart';
 
 const String kDbUrl =
     'https://hello-chat-app-36ce0-default-rtdb.asia-southeast1.firebasedatabase.app';
@@ -70,7 +71,7 @@ void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   String? initError;
   try {
-    await Firebase.initializeApp();
+    await Firebase.initializeApp(options: DefaultFirebaseOptions.android);
   } catch (e) {
     initError = e.toString();
   }
@@ -100,7 +101,7 @@ class HelloApp extends StatelessWidget {
                 child: Padding(
                   padding: const EdgeInsets.all(24),
                   child: Text(
-                    'Firebase ආරම්භ කිරීමේ දෝෂයකි:\n$initError',
+                    'Firebase දෝෂයකි:\n$initError',
                     textAlign: TextAlign.center,
                     style: const TextStyle(color: Colors.red, fontSize: 16),
                   ),
