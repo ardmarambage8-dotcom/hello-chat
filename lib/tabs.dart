@@ -17,95 +17,214 @@ class ChatsTab extends StatelessWidget {
       FirebaseDatabase.instanceFor(app: Firebase.app(), databaseURL: kDbUrl)
           .ref();
 
+  Future<void> _acceptRequest(
+      BuildContext context, Map req) async {
+    final peerPhone = req['senderPhone'].toString();
+    final peerName = req['senderName'].toString();
+    final preview = req['preview'].toString();
+    final ts = req['timestamp'] ?? DateTime.now().millisecondsSinceEpoch;
+
+    await _db.child('recent_chats').child(myPhone).child(peerPhone).set({
+      'peerPhone': peerPhone,
+      'peerName': peerName,
+      'lastMessage': preview,
+      'timestamp': ts,
+    });
+
+    await _db.child('recent_chats').child(peerPhone).child(myPhone).set({
+      'peerPhone': myPhone,
+      'peerName': myName,
+      'lastMessage': preview,
+      'timestamp': ts,
+    });
+
+    await _db.child('chat_requests').child(myPhone).child(peerPhone).remove();
+
+    if (context.mounted) {
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => ChatScreen(
+            myPhone: myPhone,
+            myName: myName,
+            peerPhone: peerPhone,
+            peerName: peerName,
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _declineRequest(String peerPhone) async {
+    final list = [myPhone, peerPhone]..sort();
+    final chatId = '${list[0]}_${list[1]}';
+    await _db.child('chat_requests').child(myPhone).child(peerPhone).remove();
+    await _db.child('chats').child(chatId).remove();
+  }
+
   @override
   Widget build(BuildContext context) {
     return StreamBuilder(
-      stream: _db.child('recent_chats').child(myPhone).onValue,
-      builder: (context, AsyncSnapshot<DatabaseEvent> snapshot) {
-        final chatItems = [];
-        if (snapshot.hasData && snapshot.data!.snapshot.value != null) {
-          final raw = Map.from(snapshot.data!.snapshot.value as Map);
-          for (final entry in raw.values) {
-            chatItems.add(Map.from(entry as Map));
+      stream: _db.child('chat_requests').child(myPhone).onValue,
+      builder: (context, AsyncSnapshot<DatabaseEvent> reqSnap) {
+        final requests = [];
+        if (reqSnap.hasData && reqSnap.data!.snapshot.value != null) {
+          final rawReq = Map.from(reqSnap.data!.snapshot.value as Map);
+          for (final entry in rawReq.values) {
+            requests.add(Map.from(entry as Map));
           }
-          chatItems.sort((a, b) =>
-              (b['timestamp'] ?? 0).compareTo(a['timestamp'] ?? 0));
         }
 
-        return ListView.separated(
-          itemCount: chatItems.length + 1,
-          separatorBuilder: (_, __) => const Divider(height: 1),
-          itemBuilder: (context, index) {
-            if (index == 0) {
-              return ListTile(
-                leading: const CircleAvatar(
-                  radius: 24,
-                  backgroundColor: kPrimaryBlue,
-                  child: Icon(Icons.bookmark, color: Colors.white),
-                ),
-                title: Text(
-                  '$myName (Saved Messages)',
-                  style: const TextStyle(fontWeight: FontWeight.bold),
-                ),
-                subtitle: const Text('Personal notes, photos & files'),
-                onTap: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => ChatScreen(
-                        myPhone: myPhone,
-                        myName: myName,
-                        peerPhone: myPhone,
-                        peerName: 'Saved Messages',
-                      ),
-                    ),
-                  );
-                },
-              );
+        return StreamBuilder(
+          stream: _db.child('recent_chats').child(myPhone).onValue,
+          builder: (context, AsyncSnapshot<DatabaseEvent> snapshot) {
+            final chatItems = [];
+            if (snapshot.hasData && snapshot.data!.snapshot.value != null) {
+              final raw = Map.from(snapshot.data!.snapshot.value as Map);
+              for (final entry in raw.values) {
+                chatItems.add(Map.from(entry as Map));
+              }
+              chatItems.sort((a, b) =>
+                  (b['timestamp'] ?? 0).compareTo(a['timestamp'] ?? 0));
             }
 
-            final c = chatItems[index - 1];
-            final peerPhone = (c['peerPhone'] ?? '').toString();
-            final peerName = (c['peerName'] ?? peerPhone).toString();
-            final lastMsg = (c['lastMessage'] ?? '').toString();
-            final ts = (c['timestamp'] ?? 0) as int;
-            final timeStr = ts > 0
-                ? DateFormat('hh:mm a')
-                    .format(DateTime.fromMillisecondsSinceEpoch(ts))
-                : '';
-
-            return ListTile(
-              leading: CircleAvatar(
-                radius: 24,
-                backgroundColor: kPrimaryBlue,
-                child: Text(
-                  peerName.isNotEmpty ? peerName[0].toUpperCase() : '?',
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 18,
-                  ),
-                ),
-              ),
-              title: Text(peerName,
-                  style: const TextStyle(fontWeight: FontWeight.bold)),
-              subtitle: Text(lastMsg,
-                  maxLines: 1, overflow: TextOverflow.ellipsis),
-              trailing: Text(timeStr,
-                  style: TextStyle(fontSize: 12, color: Colors.grey[600])),
-              onTap: () {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => ChatScreen(
-                      myPhone: myPhone,
-                      myName: myName,
-                      peerPhone: peerPhone,
-                      peerName: peerName,
+            return ListView(
+              children: [
+                if (requests.isNotEmpty) ...[
+                  Container(
+                    color: Colors.blue[50],
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 16, vertical: 8),
+                    child: Text(
+                      'Chat Requests (${requests.length})',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: kPrimaryBlue,
+                      ),
                     ),
                   ),
-                );
-              },
+                  ...requests.map((r) {
+                    final sPhone = r['senderPhone'].toString();
+                    final sName = r['senderName'].toString();
+                    final prev = r['preview'].toString();
+                    return Card(
+                      margin: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 4),
+                      child: ListTile(
+                        leading: CircleAvatar(
+                          backgroundColor: Colors.orange,
+                          child: Text(
+                            sName.isNotEmpty ? sName[0].toUpperCase() : '?',
+                            style: const TextStyle(color: Colors.white),
+                          ),
+                        ),
+                        title: Text('$sName ($sPhone)',
+                            style:
+                                const TextStyle(fontWeight: FontWeight.bold)),
+                        subtitle: Text('Message: $prev',
+                            maxLines: 1, overflow: TextOverflow.ellipsis),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              icon: const Icon(Icons.check_circle,
+                                  color: Colors.green, size: 28),
+                              tooltip: 'Accept',
+                              onPressed: () => _acceptRequest(context, r),
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.cancel,
+                                  color: Colors.red, size: 28),
+                              tooltip: 'Decline',
+                              onPressed: () => _declineRequest(sPhone),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  }),
+                  const Divider(thickness: 1.5),
+                ],
+                ListTile(
+                  leading: const CircleAvatar(
+                    radius: 24,
+                    backgroundColor: kPrimaryBlue,
+                    child: Icon(Icons.bookmark, color: Colors.white),
+                  ),
+                  title: Text(
+                    '$myName (Saved Messages)',
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  subtitle: const Text('Personal notes, photos & files'),
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => ChatScreen(
+                          myPhone: myPhone,
+                          myName: myName,
+                          peerPhone: myPhone,
+                          peerName: 'Saved Messages',
+                        ),
+                      ),
+                    );
+                  },
+                ),
+                const Divider(height: 1),
+                ...chatItems.map((c) {
+                  final peerPhone = (c['peerPhone'] ?? '').toString();
+                  final peerName = (c['peerName'] ?? peerPhone).toString();
+                  final lastMsg = (c['lastMessage'] ?? '').toString();
+                  final ts = (c['timestamp'] ?? 0) as int;
+                  final timeStr = ts > 0
+                      ? DateFormat('hh:mm a')
+                          .format(DateTime.fromMillisecondsSinceEpoch(ts))
+                      : '';
+
+                  return Column(
+                    children: [
+                      ListTile(
+                        leading: CircleAvatar(
+                          radius: 24,
+                          backgroundColor: kPrimaryBlue,
+                          child: Text(
+                            peerName.isNotEmpty
+                                ? peerName[0].toUpperCase()
+                                : '?',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 18,
+                            ),
+                          ),
+                        ),
+                        title: Text(peerName,
+                            style:
+                                const TextStyle(fontWeight: FontWeight.bold)),
+                        subtitle: Text(lastMsg,
+                            maxLines: 1, overflow: TextOverflow.ellipsis),
+                        trailing: Text(timeStr,
+                            style: TextStyle(
+                                fontSize: 12, color: Colors.grey[600])),
+                        onTap: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => ChatScreen(
+                                myPhone: myPhone,
+                                myName: myName,
+                                peerPhone: peerPhone,
+                                peerName: peerName,
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                      const Divider(height: 1),
+                    ],
+                  );
+                }),
+              ],
             );
           },
         );
@@ -388,6 +507,46 @@ class SettingsTab extends StatelessWidget {
                   context,
                   MaterialPageRoute(
                     builder: (_) => ChatSettingsScreen(myPhone: myPhone),
+                  ),
+                );
+              },
+            ),
+            const Divider(),
+            ListTile(
+              leading: const Icon(Icons.info_outline, color: kPrimaryBlue),
+              title: const Text('About',
+                  style: TextStyle(fontWeight: FontWeight.bold)),
+              subtitle: const Text('Hello Group • Version 1.2.0'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () {
+                showDialog(
+                  context: context,
+                  builder: (_) => AlertDialog(
+                    title: const Row(
+                      children: [
+                        Icon(Icons.chat_bubble_rounded, color: kPrimaryBlue),
+                        SizedBox(width: 8),
+                        Text('Hello'),
+                      ],
+                    ),
+                    content: const Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Version: 1.2.0',
+                            style: TextStyle(fontWeight: FontWeight.bold)),
+                        SizedBox(height: 8),
+                        Text('Organization: Hello Group'),
+                        SizedBox(height: 4),
+                        Text('Developer: Ruwandipa'),
+                      ],
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(context),
+                        child: const Text('OK'),
+                      ),
+                    ],
                   ),
                 );
               },
