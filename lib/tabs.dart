@@ -70,7 +70,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
     _notifySub =
         _db.child('notifications').child(widget.myPhone).onChildAdded.listen((e) {
       if (e.snapshot.value == null) return;
-      final data = Map<String, dynamic>.from(e.snapshot.value as Map);
+      final data = Map.from(e.snapshot.value as Map);
       final ts = (data['timestamp'] ?? 0) as int;
       if (ts >= _appStartTime) {
         showMessageNotification(
@@ -155,22 +155,21 @@ class ChatsTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return StreamBuilder<DatabaseEvent>(
+    return StreamBuilder(
       stream: _db.child('recent_chats').child(myPhone).onValue,
-      builder: (context, snapshot) {
-        final List> chats = [];
+      builder: (context, AsyncSnapshot<DatabaseEvent> snapshot) {
+        final chatItems = [];
         if (snapshot.hasData && snapshot.data!.snapshot.value != null) {
-          final raw =
-              Map<String, dynamic>.from(snapshot.data!.snapshot.value as Map);
+          final raw = Map.from(snapshot.data!.snapshot.value as Map);
           for (final entry in raw.values) {
-            chats.add(Map<String, dynamic>.from(entry as Map));
+            chatItems.add(Map.from(entry as Map));
           }
-          chats.sort((a, b) =>
+          chatItems.sort((a, b) =>
               (b['timestamp'] ?? 0).compareTo(a['timestamp'] ?? 0));
         }
 
         return ListView.separated(
-          itemCount: chats.length + 1,
+          itemCount: chatItems.length + 1,
           separatorBuilder: (_, __) => const Divider(height: 1),
           itemBuilder: (context, index) {
             if (index == 0) {
@@ -201,7 +200,7 @@ class ChatsTab extends StatelessWidget {
               );
             }
 
-            final c = chats[index - 1];
+            final c = chatItems[index - 1];
             final peerPhone = (c['peerPhone'] ?? '').toString();
             final peerName = (c['peerName'] ?? peerPhone).toString();
             final lastMsg = (c['lastMessage'] ?? '').toString();
@@ -297,9 +296,9 @@ class _FriendsTabState extends State<FriendsTab> {
           ),
         ),
         Expanded(
-          child: StreamBuilder<DatabaseEvent>(
+          child: StreamBuilder(
             stream: _db.child('users').onValue,
-            builder: (context, snapshot) {
+            builder: (context, AsyncSnapshot<DatabaseEvent> snapshot) {
               if (!snapshot.hasData) {
                 return const Center(child: CircularProgressIndicator());
               }
@@ -307,9 +306,9 @@ class _FriendsTabState extends State<FriendsTab> {
               if (raw == null) {
                 return const Center(child: Text('තවමත් පරිශීලකයන් නොමැත.'));
               }
-              final usersMap = Map<String, dynamic>.from(raw as Map);
+              final usersMap = Map.from(raw as Map);
               final users = usersMap.values
-                  .map((e) => Map<String, dynamic>.from(e as Map))
+                  .map((e) => Map.from(e as Map))
                   .where((u) => u['phone'] != widget.myPhone)
                   .where((u) {
                 final n = (u['name'] ?? '').toString().toLowerCase();
