@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_database/firebase_database.dart';
@@ -7,6 +8,7 @@ import 'package:intl/intl.dart';
 import 'main.dart';
 import 'auth_screens.dart';
 import 'chat_screen.dart';
+import 'settings_screens.dart';
 
 class MainNavigationScreen extends StatefulWidget {
   final String myPhone;
@@ -24,6 +26,7 @@ class MainNavigationScreen extends StatefulWidget {
 class _MainNavigationScreenState extends State<MainNavigationScreen>
     with WidgetsBindingObserver {
   int _currentIndex = 0;
+  late String _currentName;
   StreamSubscription? _notifySub;
   final int _appStartTime = DateTime.now().millisecondsSinceEpoch;
 
@@ -34,6 +37,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
   @override
   void initState() {
     super.initState();
+    _currentName = widget.myName;
     WidgetsBinding.instance.addObserver(this);
     requestNotifPermissionSafe();
     _setOnline(true);
@@ -67,12 +71,17 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
   }
 
   void _listenForIncomingNotifications() {
-    _notifySub =
-        _db.child('notifications').child(widget.myPhone).onChildAdded.listen((e) {
+    _notifySub = _db
+        .child('notifications')
+        .child(widget.myPhone)
+        .onChildAdded
+        .listen((e) async {
       if (e.snapshot.value == null) return;
+      final prefs = await SharedPreferences.getInstance();
+      final enabled = prefs.getBool('notif_enabled') ?? true;
       final data = Map.from(e.snapshot.value as Map);
       final ts = (data['timestamp'] ?? 0) as int;
-      if (ts >= _appStartTime) {
+      if (enabled && ts >= _appStartTime) {
         showMessageNotification(
           data['senderName'] ?? 'Hello',
           data['preview'] ?? 'නව පණිවිඩයක්',
@@ -98,11 +107,12 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
     final titles = ['Hello', 'යාළුවෝ සොයන්න', 'Settings'];
 
     final pages = [
-      ChatsTab(myPhone: widget.myPhone, myName: widget.myName),
-      FriendsTab(myPhone: widget.myPhone, myName: widget.myName),
+      ChatsTab(myPhone: widget.myPhone, myName: _currentName),
+      FriendsTab(myPhone: widget.myPhone, myName: _currentName),
       SettingsTab(
         myPhone: widget.myPhone,
-        myName: widget.myName,
+        myName: _currentName,
+        onNameChanged: (newName) => setState(() => _currentName = newName),
         onLogout: _logout,
       ),
     ];
@@ -312,7 +322,9 @@ class _FriendsTabState extends State<FriendsTab> {
                   .where((u) => u['phone'] != widget.myPhone)
                   .where((u) {
                 final n = (u['name'] ?? '').toString().toLowerCase();
-                final p = (u['phone'] ?? '').toString();
+                final p = u['hideNumber'] == true
+                    ? ''
+                    : (u['phone'] ?? '').toString();
                 return n.contains(_search) || p.contains(_search);
               }).toList();
 
@@ -328,6 +340,8 @@ class _FriendsTabState extends State<FriendsTab> {
                   final peerPhone = u['phone'].toString();
                   final peerName = u['name'].toString();
                   final isOnline = u['online'] == true;
+                  final hideNum = u['hideNumber'] == true;
+                  final photoB64 = (u['photoBase64'] ?? '').toString();
 
                   return ListTile(
                     leading: Stack(
@@ -335,16 +349,21 @@ class _FriendsTabState extends State<FriendsTab> {
                         CircleAvatar(
                           radius: 24,
                           backgroundColor: const Color(0xFF008069),
-                          child: Text(
-                            peerName.isNotEmpty
-                                ? peerName[0].toUpperCase()
-                                : '?',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 18,
-                            ),
-                          ),
+                          backgroundImage: photoB64.isNotEmpty
+                              ? MemoryImage(base64Decode(photoB64))
+                              : null,
+                          child: photoB64.isEmpty
+                              ? Text(
+                                  peerName.isNotEmpty
+                                      ? peerName[0].toUpperCase()
+                                      : '?',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 18,
+                                  ),
+                                )
+                              : null,
                         ),
                         if (isOnline)
                           Positioned(
@@ -368,7 +387,9 @@ class _FriendsTabState extends State<FriendsTab> {
                       style: const TextStyle(fontWeight: FontWeight.bold),
                     ),
                     subtitle: Text(
-                      isOnline ? 'Online' : peerPhone,
+                      isOnline
+                          ? 'Online'
+                          : (hideNum ? 'Hidden Number' : peerPhone),
                       style: TextStyle(
                         color: isOnline ? Colors.green[700] : Colors.grey,
                       ),
@@ -401,104 +422,166 @@ class _FriendsTabState extends State<FriendsTab> {
 class SettingsTab extends StatelessWidget {
   final String myPhone;
   final String myName;
+  final ValueChanged<String> onNameChanged;
   final VoidCallback onLogout;
 
   const SettingsTab({
     super.key,
     required this.myPhone,
     required this.myName,
+    required this.onNameChanged,
     required this.onLogout,
   });
 
+  DatabaseReference get _db =>
+      FirebaseDatabase.instanceFor(app: Firebase.app(), databaseURL: kDbUrl)
+          .ref();
+
   @override
   Widget build(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        Card(
-          elevation: 2,
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Row(
-              children: [
-                CircleAvatar(
-                  radius: 32,
-                  backgroundColor: const Color(0xFF008069),
-                  child: Text(
-                    myName.isNotEmpty ? myName[0].toUpperCase() : '?',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 26,
-                      fontWeight: FontWeight.bold,
+    return StreamBuilder(
+      stream: _db.child('users').child(myPhone).onValue,
+      builder: (context, AsyncSnapshot<DatabaseEvent> snap) {
+        String photoB64 = '';
+        String displayName = myName;
+        if (snap.hasData && snap.data!.snapshot.value != null) {
+          final d = Map.from(snap.data!.snapshot.value as Map);
+          photoB64 = (d['photoBase64'] ?? '').toString();
+          displayName = (d['name'] ?? myName).toString();
+        }
+
+        return ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            Card(
+              elevation: 2,
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14)),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Row(
+                  children: [
+                    CircleAvatar(
+                      radius: 32,
+                      backgroundColor: const Color(0xFF008069),
+                      backgroundImage: photoB64.isNotEmpty
+                          ? MemoryImage(base64Decode(photoB64))
+                          : null,
+                      child: photoB64.isEmpty
+                          ? Text(
+                              displayName.isNotEmpty
+                                  ? displayName[0].toUpperCase()
+                                  : '?',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 26,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            )
+                          : null,
+                    ),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            displayName,
+                            style: const TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            myPhone,
+                            style: TextStyle(
+                                fontSize: 15, color: Colors.grey[700]),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            ListTile(
+              leading:
+                  const Icon(Icons.account_circle, color: Color(0xFF008069)),
+              title: const Text('Account Settings',
+                  style: TextStyle(fontWeight: FontWeight.bold)),
+              subtitle: const Text('Profile Photo, Nickname'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () async {
+                final updatedName = await Navigator.push<String>(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => AccountSettingsScreen(
+                      myPhone: myPhone,
+                      initialName: displayName,
                     ),
                   ),
-                ),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        myName,
-                        style: const TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.bold,
-                        ),
+                );
+                if (updatedName != null && updatedName.isNotEmpty) {
+                  onNameChanged(updatedName);
+                }
+              },
+            ),
+            const Divider(),
+            ListTile(
+              leading: const Icon(Icons.chat, color: Color(0xFF008069)),
+              title: const Text('Chat Settings',
+                  style: TextStyle(fontWeight: FontWeight.bold)),
+              subtitle: const Text('Block Number, Hide Number, Notification'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => ChatSettingsScreen(myPhone: myPhone),
+                  ),
+                );
+              },
+            ),
+            const Divider(),
+            ListTile(
+              leading: const Icon(Icons.logout, color: Colors.red),
+              title: const Text(
+                'ගිණුමෙන් ඉවත් වන්න (Logout)',
+                style:
+                    TextStyle(color: Colors.red, fontWeight: FontWeight.bold),
+              ),
+              subtitle:
+                  const Text('වෙනත් ගිණුමකට මාරු වීමට පමණක් භාවිතා කරන්න'),
+              onTap: () {
+                showDialog(
+                  context: context,
+                  builder: (_) => AlertDialog(
+                    title: const Text('Logout වෙන්නද?'),
+                    content: const Text(
+                        'ඔබ Logout වුවහොත් නැවත Login වීමට Phone අංකය සහ PIN එක ඇතුළත් කිරීමට සිදුවේ.'),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(context),
+                        child: const Text('නැත'),
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        myPhone,
-                        style: TextStyle(fontSize: 15, color: Colors.grey[700]),
+                      TextButton(
+                        onPressed: () {
+                          Navigator.pop(context);
+                          onLogout();
+                        },
+                        child: const Text('Logout',
+                            style: TextStyle(color: Colors.red)),
                       ),
                     ],
                   ),
-                ),
-              ],
+                );
+              },
             ),
-          ),
-        ),
-        const SizedBox(height: 20),
-        const ListTile(
-          leading: Icon(Icons.info_outline, color: Color(0xFF008069)),
-          title: Text('Hello Chat App'),
-          subtitle: Text('Version 1.1.0'),
-        ),
-        const Divider(),
-        ListTile(
-          leading: const Icon(Icons.logout, color: Colors.red),
-          title: const Text(
-            'ගිණුමෙන් ඉවත් වන්න (Logout)',
-            style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold),
-          ),
-          subtitle: const Text('වෙනත් ගිණුමකට මාරු වීමට පමණක් භාවිතා කරන්න'),
-          onTap: () {
-            showDialog(
-              context: context,
-              builder: (_) => AlertDialog(
-                title: const Text('Logout වෙන්නද?'),
-                content: const Text(
-                    'ඔබ Logout වුවහොත් නැවත Login වීමට Phone අංකය සහ PIN එක ඇතුළත් කිරීමට සිදුවේ.'),
-                actions: [
-                  TextButton(
-                    onPressed: () => Navigator.pop(context),
-                    child: const Text('නැත'),
-                  ),
-                  TextButton(
-                    onPressed: () {
-                      Navigator.pop(context);
-                      onLogout();
-                    },
-                    child: const Text('Logout',
-                        style: TextStyle(color: Colors.red)),
-                  ),
-                ],
-              ),
-            );
-          },
-        ),
-      ],
+          ],
+        );
+      },
     );
   }
 }
