@@ -1,0 +1,30 @@
+{
+  "project_info": {
+    "project_number": "346703762526",
+    "firebase_url": "https://hello-chat-app-36ce0-default-rtdb.asia-southeast1.firebasedatabase.app",
+    "project_id": "hello-chat-app-36ce0",
+    "storage_bucket": "hello-chat-app-36ce0.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:346703762526:android:da23979e1f1ae1206150cf",
+        "android_client_info": {
+          "package_name": "com.aruna.hello"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDw7OqgtD-Q8MuIKI4lGzEIvKaK8xhq9h0"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
