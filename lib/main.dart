@@ -101,7 +101,7 @@ class HelloApp extends StatelessWidget {
                 child: Padding(
                   padding: const EdgeInsets.all(24),
                   child: Text(
-                    'Firebase දෝෂයකි:\n$initError',
+                    'Firebase Error:\n$initError',
                     textAlign: TextAlign.center,
                     style: const TextStyle(color: Colors.red, fontSize: 16),
                   ),
@@ -150,9 +150,7 @@ class _AuthGateState extends State<AuthGate> {
   @override
   Widget build(BuildContext context) {
     if (_loading) {
-      return const Scaffold(
-        body: Center(child: CircularProgressIndicator()),
-      );
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
     if (_myPhone != null && _myName != null) {
       return MainNavigationScreen(myPhone: _myPhone!, myName: _myName!);
@@ -470,10 +468,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
           style: const TextStyle(fontWeight: FontWeight.bold),
         ),
       ),
-      body: IndexedStack(
-        index: _currentIndex,
-        children: pages,
-      ),
+      body: IndexedStack(index: _currentIndex, children: pages),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _currentIndex,
         onDestinationSelected: (idx) => setState(() => _currentIndex = idx),
@@ -515,31 +510,85 @@ class ChatsTab extends StatelessWidget {
     return StreamBuilder<DatabaseEvent>(
       stream: _db.child('recent_chats').child(myPhone).onValue,
       builder: (context, snapshot) {
-        final List> items = [];
-
+        final List> recentList = [];
         if (snapshot.hasData && snapshot.data!.snapshot.value != null) {
           final raw =
               Map<String, dynamic>.from(snapshot.data!.snapshot.value as Map);
           for (final entry in raw.values) {
-            items.add(Map<String, dynamic>.from(entry as Map));
+            recentList.add(Map<String, dynamic>.from(entry as Map));
           }
-          items.sort((a, b) =>
+          recentList.sort((a, b) =>
               (b['timestamp'] ?? 0).compareTo(a['timestamp'] ?? 0));
         }
 
-        return ListView(
-          children: [
-            ListTile(
-              leading: const CircleAvatar(
+        return ListView.separated(
+          itemCount: recentList.length + 1,
+          separatorBuilder: (_, __) => const Divider(height: 1),
+          itemBuilder: (context, index) {
+            if (index == 0) {
+              return ListTile(
+                leading: const CircleAvatar(
+                  radius: 24,
+                  backgroundColor: Color(0xFF128C7E),
+                  child: Icon(Icons.bookmark, color: Colors.white),
+                ),
+                title: Text(
+                  '$myName (මටම / Saved)',
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+                subtitle: const Text('පෞද්ගලික සටහන් සහ ගොනු තබාගන්න'),
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => ChatScreen(
+                        myPhone: myPhone,
+                        myName: myName,
+                        peerPhone: myPhone,
+                        peerName: '$myName (Saved)',
+                      ),
+                    ),
+                  );
+                },
+              );
+            }
+
+            final c = recentList[index - 1];
+            final peerPhone = (c['peerPhone'] ?? '').toString();
+            final peerName = (c['peerName'] ?? peerPhone).toString();
+            final lastMsg = (c['lastMessage'] ?? '').toString();
+            final ts = (c['timestamp'] ?? 0) as int;
+            final timeStr = ts > 0
+                ? DateFormat('hh:mm a')
+                    .format(DateTime.fromMillisecondsSinceEpoch(ts))
+                : '';
+
+            return ListTile(
+              leading: CircleAvatar(
                 radius: 24,
-                backgroundColor: Color(0xFF128C7E),
-                child: Icon(Icons.bookmark, color: Colors.white),
+                backgroundColor: const Color(0xFF008069),
+                child: Text(
+                  peerName.isNotEmpty ? peerName[0].toUpperCase() : '?',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 18,
+                  ),
+                ),
               ),
               title: Text(
-                '$myName (මටම / Saved)',
+                peerName,
                 style: const TextStyle(fontWeight: FontWeight.bold),
               ),
-              subtitle: const Text('පෞද්ගලික සටහන් සහ ගොනු තබාගන්න'),
+              subtitle: Text(
+                lastMsg,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              trailing: Text(
+                timeStr,
+                style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+              ),
               onTap: () {
                 Navigator.push(
                   context,
@@ -547,88 +596,14 @@ class ChatsTab extends StatelessWidget {
                     builder: (_) => ChatScreen(
                       myPhone: myPhone,
                       myName: myName,
-                      peerPhone: myPhone,
-                      peerName: '$myName (Saved)',
+                      peerPhone: peerPhone,
+                      peerName: peerName,
                     ),
                   ),
                 );
               },
-            ),
-            const Divider(height: 1),
-            if (items.isEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 60, left: 24, right: 24),
-                child: Column(
-                  children: [
-                    Icon(Icons.forum_outlined,
-                        size: 64, color: Colors.grey[400]),
-                    const SizedBox(height: 12),
-                    Text(
-                      'තවමත් පණිවිඩ කිසිවක් නැත.\nපහළ "යාළුවෝ" බටන් එක ඔබා කෙනෙක් තෝරා කතාබහ අරඹන්න!',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: Colors.grey[600], fontSize: 15),
-                    ),
-                  ],
-                ),
-              )
-            else
-              ...items.map((c) {
-                final peerPhone = (c['peerPhone'] ?? '').toString();
-                final peerName = (c['peerName'] ?? peerPhone).toString();
-                final lastMsg = (c['lastMessage'] ?? '').toString();
-                final ts = (c['timestamp'] ?? 0) as int;
-                final timeStr = ts > 0
-                    ? DateFormat('hh:mm a')
-                        .format(DateTime.fromMillisecondsSinceEpoch(ts))
-                    : '';
-
-                return Column(
-                  children: [
-                    ListTile(
-                      leading: CircleAvatar(
-                        radius: 24,
-                        backgroundColor: const Color(0xFF008069),
-                        child: Text(
-                          peerName.isNotEmpty ? peerName[0].toUpperCase() : '?',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 18,
-                          ),
-                        ),
-                      ),
-                      title: Text(
-                        peerName,
-                        style: const TextStyle(fontWeight: FontWeight.bold),
-                      ),
-                      subtitle: Text(
-                        lastMsg,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      trailing: Text(
-                        timeStr,
-                        style: TextStyle(fontSize: 12, color: Colors.grey[600]),
-                      ),
-                      onTap: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => ChatScreen(
-                              myPhone: myPhone,
-                              myName: myName,
-                              peerPhone: peerPhone,
-                              peerName: peerName,
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                    const Divider(height: 1),
-                  ],
-                );
-              }),
-          ],
+            );
+          },
         );
       },
     );
