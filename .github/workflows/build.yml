@@ -22,43 +22,42 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Setup Android & Firebase Options
+      - name: Setup Android, Logo & Signing
         run: |
           flutter create . --org com.aruna --project-name hello_chat
           mkdir -p android/app lib
           cp google-services.json android/app/google-services.json
 
+          # Create consistent release keystore so future updates install without uninstalling
+          keytool -genkey -v -keystore android/app/hello.jks \
+            -storepass hello1234 -keypass hello1234 \
+            -alias hello_key -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Ruwandipa, OU=HelloGroup, O=Hello, L=SriLanka, S=NC, C=LK"
+
           python3 - << 'EOF'
           import json, os, re, shutil
 
-          # 1. Generate lib/firebase_options.dart directly from google-services.json
+          # 1. Generate firebase_options.dart
           with open('google-services.json') as f:
               gs = json.load(f)
-
           proj = gs['project_info']
           client = gs['client'][0]
-          app_id = client['client_info']['mobilesdk_app_id']
-          api_key = client['api_key'][0]['current_key']
-          sender_id = proj['project_number']
-          project_id = proj['project_id']
-          db_url = proj.get('firebase_url', 'https://hello-chat-app-36ce0-default-rtdb.asia-southeast1.firebasedatabase.app')
-
           dart_code = f"""import 'package:firebase_core/firebase_core.dart';
 
           class DefaultFirebaseOptions {{
             static const FirebaseOptions android = FirebaseOptions(
-              apiKey: '{api_key}',
-              appId: '{app_id}',
-              messagingSenderId: '{sender_id}',
-              projectId: '{project_id}',
-              databaseURL: '{db_url}',
+              apiKey: '{client['api_key'][0]['current_key']}',
+              appId: '{client['client_info']['mobilesdk_app_id']}',
+              messagingSenderId: '{proj['project_number']}',
+              projectId: '{proj['project_id']}',
+              databaseURL: '{proj.get('firebase_url', 'https://hello-chat-app-36ce0-default-rtdb.asia-southeast1.firebasedatabase.app')}',
             );
           }}
           """
           with open('lib/firebase_options.dart', 'w') as f:
               f.write(dart_code)
 
-          # 2. Fix MainActivity.kt package path (com.aruna.hello_chat -> com.aruna.hello)
+          # 2. Fix MainActivity.kt
           old_dir = 'android/app/src/main/kotlin/com/aruna/hello_chat'
           new_dir = 'android/app/src/main/kotlin/com/aruna/hello'
           os.makedirs(new_dir, exist_ok=True)
@@ -67,34 +66,46 @@ jobs:
           if os.path.exists(old_dir):
               shutil.rmtree(old_dir)
 
-          # 3. Patch Android Gradle (supports both .kts and .gradle)
+          # 3. Copy logo.png to Android mipmap folders if present
+          if os.path.exists('logo.png'):
+              res_base = 'android/app/src/main/res'
+              for folder in ['mipmap-mdpi', 'mipmap-hdpi', 'mipmap-xhdpi', 'mipmap-xxhdpi', 'mipmap-xxxhdpi']:
+                  target_dir = os.path.join(res_base, folder)
+                  os.makedirs(target_dir, exist_ok=True)
+                  shutil.copy('logo.png', os.path.join(target_dir, 'ic_launcher.png'))
+
+          # 4. Patch Gradle with Release Signing & Desugaring
           if os.path.exists('android/app/build.gradle.kts'):
               with open('android/app/build.gradle.kts') as f:
                   g = f.read()
               g = g.replace('com.aruna.hello_chat', 'com.aruna.hello')
               g = re.sub(r'minSdk\s*=\s*[^\n]+', 'minSdk = 23', g)
               g = g.replace('compileOptions {', 'compileOptions {\n        isCoreLibraryDesugaringEnabled = true')
+              signing_block = '''
+              signingConfigs {
+                  create("release") {
+                      storeFile = file("hello.jks")
+                      storePassword = "hello1234"
+                      keyAlias = "hello_key"
+                      keyPassword = "hello1234"
+                  }
+              }
+              '''
+              g = g.replace('buildTypes {', signing_block + '\n    buildTypes {')
+              g = g.replace('signingConfig = signingConfigs.getByName("debug")', 'signingConfig = signingConfigs.getByName("release")')
               g += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.4")\n}\n'
               with open('android/app/build.gradle.kts', 'w') as f:
                   f.write(g)
-          elif os.path.exists('android/app/build.gradle'):
-              with open('android/app/build.gradle') as f:
-                  g = f.read()
-              g = g.replace('com.aruna.hello_chat', 'com.aruna.hello')
-              g = re.sub(r'minSdk\s*=\s*[^\n]+', 'minSdk = 23', g)
-              g = g.replace('compileOptions {', 'compileOptions {\n        coreLibraryDesugaringEnabled true')
-              g += '\ndependencies {\n    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.0.4"\n}\n'
-              with open('android/app/build.gradle', 'w') as f:
-                  f.write(g)
 
-          # 4. Patch AndroidManifest.xml
+          # 5. Patch AndroidManifest.xml
           manifest_path = 'android/app/src/main/AndroidManifest.xml'
           with open(manifest_path) as f:
               m = f.read()
           m = re.sub(r'android:label="[^"]*"', 'android:label="Hello"', m)
           perms = '''<uses-permission android:name="android.permission.INTERNET"/>
               <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
-              <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"/>
+              <uses-permission android:name="android.permission.VIBRATE"/>
+              <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
               <application'''
           m = m.replace('<application', perms, 1)
           with open(manifest_path, 'w') as f:
