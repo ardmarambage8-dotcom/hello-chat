@@ -29,7 +29,7 @@ jobs:
           mkdir -p android/app lib ~/.android
           cp google-services.json android/app/google-services.json
 
-          # Create fixed deterministic debug.keystore directly with standard Android debug credentials
+          # Fixed deterministic keystore so future updates install directly without uninstalling
           rm -f ~/.android/debug.keystore
           keytool -genkeypair -v -keystore ~/.android/debug.keystore \
             -storepass android -keypass android \
@@ -114,13 +114,14 @@ jobs:
               with open('android/app/build.gradle', 'w') as f:
                   f.write(g)
 
-          # 5. Patch AndroidManifest.xml
+          # 5. Patch AndroidManifest.xml (includes RECORD_AUDIO for Voice Messages)
           manifest_path = 'android/app/src/main/AndroidManifest.xml'
           with open(manifest_path) as f:
               m = f.read()
           m = m.replace('com.aruna.hello_chat', 'com.aruna.hello')
           m = re.sub(r'android:label="[^"]*"', 'android:label="Hello"', m)
           perms = '''<uses-permission android:name="android.permission.INTERNET"/>
+              <uses-permission android:name="android.permission.RECORD_AUDIO"/>
               <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
               <uses-permission android:name="android.permission.VIBRATE"/>
               <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
