@@ -1,475 +1,434 @@
 import 'dart:convert';
-import 'dart:io';
-import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_database/firebase_database.dart';
-import 'package:image_picker/image_picker.dart';
-import 'package:file_picker/file_picker.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:open_filex/open_filex.dart';
 import 'package:intl/intl.dart';
 import 'main.dart';
+import 'auth_screens.dart';
+import 'chat_screen.dart';
 
-class ChatScreen extends StatefulWidget {
+class ChatsTab extends StatelessWidget {
   final String myPhone;
   final String myName;
-  final String peerPhone;
-  final String peerName;
 
-  const ChatScreen({
-    super.key,
-    required this.myPhone,
-    required this.myName,
-    required this.peerPhone,
-    required this.peerName,
-  });
-
-  @override
-  State<ChatScreen> createState() => _ChatScreenState();
-}
-
-class _ChatScreenState extends State<ChatScreen> {
-  final _msgCtrl = TextEditingController();
-  final _scrollCtrl = ScrollController();
-  bool _uploading = false;
+  const ChatsTab({super.key, required this.myPhone, required this.myName});
 
   DatabaseReference get _db =>
       FirebaseDatabase.instanceFor(app: Firebase.app(), databaseURL: kDbUrl)
           .ref();
 
-  String get _chatId {
-    final list = [widget.myPhone, widget.peerPhone]..sort();
-    return '${list[0]}_${list[1]}';
-  }
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder(
+      stream: _db.child('recent_chats').child(myPhone).onValue,
+      builder: (context, AsyncSnapshot<DatabaseEvent> snapshot) {
+        final chatItems = [];
+        if (snapshot.hasData && snapshot.data!.snapshot.value != null) {
+          final raw = Map.from(snapshot.data!.snapshot.value as Map);
+          for (final entry in raw.values) {
+            chatItems.add(Map.from(entry as Map));
+          }
+          chatItems.sort((a, b) =>
+              (b['timestamp'] ?? 0).compareTo(a['timestamp'] ?? 0));
+        }
 
-  Future<void> _sendMessage({
-    required String type,
-    String? text,
-    String? fileBase64,
-    String? fileName,
-  }) async {
-    if (widget.myPhone != widget.peerPhone) {
-      final blockedByPeer = await _db
-          .child('blocked')
-          .child(widget.peerPhone)
-          .child(widget.myPhone)
-          .get();
-      if (blockedByPeer.exists) {
-        _snack('You are blocked by this user.');
-        return;
-      }
-      final blockedByMe = await _db
-          .child('blocked')
-          .child(widget.myPhone)
-          .child(widget.peerPhone)
-          .get();
-      if (blockedByMe.exists) {
-        _snack('You blocked this number. Unblock in Chat Settings.');
-        return;
-      }
-    }
+        return ListView.separated(
+          itemCount: chatItems.length + 1,
+          separatorBuilder: (_, __) => const Divider(height: 1),
+          itemBuilder: (context, index) {
+            if (index == 0) {
+              return ListTile(
+                leading: const CircleAvatar(
+                  radius: 24,
+                  backgroundColor: kPrimaryBlue,
+                  child: Icon(Icons.bookmark, color: Colors.white),
+                ),
+                title: Text(
+                  '$myName (Saved Messages)',
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+                subtitle: const Text('Personal notes, photos & files'),
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => ChatScreen(
+                        myPhone: myPhone,
+                        myName: myName,
+                        peerPhone: myPhone,
+                        peerName: 'Saved Messages',
+                      ),
+                    ),
+                  );
+                },
+              );
+            }
 
-    final now = DateTime.now().millisecondsSinceEpoch;
-    final msgRef = _db.child('chats').child(_chatId).push();
+            final c = chatItems[index - 1];
+            final peerPhone = (c['peerPhone'] ?? '').toString();
+            final peerName = (c['peerName'] ?? peerPhone).toString();
+            final lastMsg = (c['lastMessage'] ?? '').toString();
+            final ts = (c['timestamp'] ?? 0) as int;
+            final timeStr = ts > 0
+                ? DateFormat('hh:mm a')
+                    .format(DateTime.fromMillisecondsSinceEpoch(ts))
+                : '';
 
-    await msgRef.set({
-      'id': msgRef.key,
-      'sender': widget.myPhone,
-      'senderName': widget.myName,
-      'type': type,
-      'text': text ?? '',
-      'fileBase64': fileBase64 ?? '',
-      'fileName': fileName ?? '',
-      'timestamp': now,
-    });
-
-    final preview = type == 'text'
-        ? (text ?? '')
-        : (type == 'image' ? 'Photo' : 'PDF: $fileName');
-
-    if (widget.myPhone != widget.peerPhone) {
-      await _db
-          .child('recent_chats')
-          .child(widget.myPhone)
-          .child(widget.peerPhone)
-          .set({
-        'peerPhone': widget.peerPhone,
-        'peerName': widget.peerName,
-        'lastMessage': preview,
-        'timestamp': now,
-      });
-
-      await _db
-          .child('recent_chats')
-          .child(widget.peerPhone)
-          .child(widget.myPhone)
-          .set({
-        'peerPhone': widget.myPhone,
-        'peerName': widget.myName,
-        'lastMessage': preview,
-        'timestamp': now,
-      });
-
-      await _db.child('notifications').child(widget.peerPhone).push().set({
-        'senderName': widget.myName,
-        'preview': preview,
-        'timestamp': now,
-      });
-    }
-  }
-
-  Future<void> _sendText() async {
-    final txt = _msgCtrl.text.trim();
-    if (txt.isEmpty) return;
-    _msgCtrl.clear();
-    await _sendMessage(type: 'text', text: txt);
-  }
-
-  Future<void> _pickAndSendPhoto() async {
-    final picker = ImagePicker();
-    final XFile? image = await picker.pickImage(
-      source: ImageSource.gallery,
-      imageQuality: 65,
-      maxWidth: 1280,
-    );
-    if (image == null) return;
-
-    setState(() => _uploading = true);
-    try {
-      final bytes = await image.readAsBytes();
-      if (bytes.length > 2500000) {
-        _snack('Photo is too large (must be under 2.5MB).');
-      } else {
-        final b64 = base64Encode(bytes);
-        await _sendMessage(
-          type: 'image',
-          fileBase64: b64,
-          fileName: image.name,
+            return ListTile(
+              leading: CircleAvatar(
+                radius: 24,
+                backgroundColor: kPrimaryBlue,
+                child: Text(
+                  peerName.isNotEmpty ? peerName[0].toUpperCase() : '?',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 18,
+                  ),
+                ),
+              ),
+              title: Text(peerName,
+                  style: const TextStyle(fontWeight: FontWeight.bold)),
+              subtitle: Text(lastMsg,
+                  maxLines: 1, overflow: TextOverflow.ellipsis),
+              trailing: Text(timeStr,
+                  style: TextStyle(fontSize: 12, color: Colors.grey[600])),
+              onTap: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => ChatScreen(
+                      myPhone: myPhone,
+                      myName: myName,
+                      peerPhone: peerPhone,
+                      peerName: peerName,
+                    ),
+                  ),
+                );
+              },
+            );
+          },
         );
-      }
-    } catch (e) {
-      _snack('Failed to send photo: $e');
-    }
-    if (mounted) setState(() => _uploading = false);
-  }
-
-  Future<void> _pickAndSendPdf() async {
-    final result = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: ['pdf'],
-    );
-    if (result == null || result.files.single.path == null) return;
-
-    setState(() => _uploading = true);
-    try {
-      final file = File(result.files.single.path!);
-      final bytes = await file.readAsBytes();
-      if (bytes.length > 3500000) {
-        _snack('PDF must be smaller than 3.5MB.');
-      } else {
-        final b64 = base64Encode(bytes);
-        await _sendMessage(
-          type: 'pdf',
-          fileBase64: b64,
-          fileName: result.files.single.name,
-        );
-      }
-    } catch (e) {
-      _snack('Failed to send PDF: $e');
-    }
-    if (mounted) setState(() => _uploading = false);
-  }
-
-  Future<void> _openPdf(String b64, String fileName) async {
-    try {
-      final bytes = base64Decode(b64);
-      final dir = await getTemporaryDirectory();
-      final file = File('${dir.path}/$fileName');
-      await file.writeAsBytes(bytes);
-      await OpenFilex.open(file.path);
-    } catch (e) {
-      _snack('Cannot open PDF: $e');
-    }
-  }
-
-  void _openFullImage(Uint8List bytes) {
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => Scaffold(
-          backgroundColor: Colors.black,
-          appBar: AppBar(
-            backgroundColor: Colors.black,
-            foregroundColor: Colors.white,
-          ),
-          body: Center(
-            child: InteractiveViewer(child: Image.memory(bytes)),
-          ),
-        ),
-      ),
+      },
     );
   }
+}
 
-  void _confirmDeleteMessage(String msgId) {
-    showDialog(
-      context: context,
-      builder: (_) => AlertDialog(
-        title: const Text('Delete Message?'),
-        content: const Text('Do you want to delete this message?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () {
-              _db.child('chats').child(_chatId).child(msgId).remove();
-              Navigator.pop(context);
-            },
-            child: const Text('Delete', style: TextStyle(color: Colors.red)),
-          ),
-        ],
-      ),
-    );
-  }
+class FriendsTab extends StatefulWidget {
+  final String myPhone;
+  final String myName;
 
-  void _snack(String msg) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
-  }
+  const FriendsTab({super.key, required this.myPhone, required this.myName});
+
+  @override
+  State<FriendsTab> createState() => _FriendsTabState();
+}
+
+class _FriendsTabState extends State<FriendsTab> {
+  String _search = '';
+
+  DatabaseReference get _db =>
+      FirebaseDatabase.instanceFor(app: Firebase.app(), databaseURL: kDbUrl)
+          .ref();
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: kLightBrownBg,
-      appBar: AppBar(
-        backgroundColor: kPrimaryBlue,
-        foregroundColor: Colors.white,
-        title: StreamBuilder(
-          stream: _db.child('users').child(widget.peerPhone).onValue,
-          builder: (context, AsyncSnapshot<DatabaseEvent> snap) {
-            bool online = false;
-            bool hideNum = false;
-            String liveName = widget.peerName;
-            if (snap.hasData && snap.data!.snapshot.value != null) {
-              final d = Map.from(snap.data!.snapshot.value as Map);
-              online = d['online'] == true;
-              hideNum = d['hideNumber'] == true;
-              if (widget.myPhone != widget.peerPhone && d['name'] != null) {
-                liveName = d['name'].toString();
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.all(10),
+          child: TextField(
+            onChanged: (v) => setState(() => _search = v.toLowerCase()),
+            decoration: InputDecoration(
+              hintText: 'Search by name or phone number...',
+              prefixIcon: const Icon(Icons.search),
+              filled: true,
+              fillColor: Colors.grey[200],
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(25),
+                borderSide: BorderSide.none,
+              ),
+              contentPadding: const EdgeInsets.symmetric(vertical: 0),
+            ),
+          ),
+        ),
+        Expanded(
+          child: StreamBuilder(
+            stream: _db.child('users').onValue,
+            builder: (context, AsyncSnapshot<DatabaseEvent> snapshot) {
+              if (!snapshot.hasData) {
+                return const Center(child: CircularProgressIndicator());
               }
-            }
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(liveName, style: const TextStyle(fontSize: 18)),
-                Row(
-                  children: [
-                    if (widget.myPhone != widget.peerPhone)
-                      Container(
-                        width: 8,
-                        height: 8,
-                        margin: const EdgeInsets.only(right: 5),
-                        decoration: BoxDecoration(
-                          color: online ? Colors.greenAccent : Colors.redAccent,
-                          shape: BoxShape.circle,
+              final raw = snapshot.data!.snapshot.value;
+              if (raw == null) {
+                return const Center(child: Text('No users found yet.'));
+              }
+              final usersMap = Map.from(raw as Map);
+              final users = usersMap.values
+                  .map((e) => Map.from(e as Map))
+                  .where((u) => u['phone'] != widget.myPhone)
+                  .where((u) {
+                final n = (u['name'] ?? '').toString().toLowerCase();
+                final p = u['hideNumber'] == true
+                    ? ''
+                    : (u['phone'] ?? '').toString();
+                return n.contains(_search) || p.contains(_search);
+              }).toList();
+
+              if (users.isEmpty) {
+                return const Center(child: Text('No friends found.'));
+              }
+
+              return ListView.separated(
+                itemCount: users.length,
+                separatorBuilder: (_, __) => const Divider(height: 1),
+                itemBuilder: (context, index) {
+                  final u = users[index];
+                  final peerPhone = u['phone'].toString();
+                  final peerName = u['name'].toString();
+                  final isOnline = u['online'] == true;
+                  final hideNum = u['hideNumber'] == true;
+                  final photoB64 = (u['photoBase64'] ?? '').toString();
+
+                  return ListTile(
+                    leading: Stack(
+                      children: [
+                        CircleAvatar(
+                          radius: 24,
+                          backgroundColor: kPrimaryBlue,
+                          backgroundImage: photoB64.isNotEmpty
+                              ? MemoryImage(base64Decode(photoB64))
+                              : null,
+                          child: photoB64.isEmpty
+                              ? Text(
+                                  peerName.isNotEmpty
+                                      ? peerName[0].toUpperCase()
+                                      : '?',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 18,
+                                  ),
+                                )
+                              : null,
                         ),
-                      ),
-                    Text(
-                      widget.myPhone == widget.peerPhone
-                          ? 'Saved Messages'
-                          : (online
+                        Positioned(
+                          right: 0,
+                          bottom: 0,
+                          child: Container(
+                            width: 14,
+                            height: 14,
+                            decoration: BoxDecoration(
+                              color: isOnline ? Colors.green : Colors.red,
+                              shape: BoxShape.circle,
+                              border: Border.all(color: Colors.white, width: 2),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    title: Text(peerName,
+                        style: const TextStyle(fontWeight: FontWeight.bold)),
+                    subtitle: Row(
+                      children: [
+                        Container(
+                          width: 8,
+                          height: 8,
+                          margin: const EdgeInsets.only(right: 6),
+                          decoration: BoxDecoration(
+                            color: isOnline ? Colors.green : Colors.red,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        Text(
+                          isOnline
                               ? 'Online'
-                              : (hideNum
-                                  ? 'Hidden Number'
-                                  : 'Offline - ${widget.peerPhone}')),
-                      style:
-                          const TextStyle(fontSize: 12, color: Colors.white70),
+                              : (hideNum ? 'Hidden Number' : peerPhone),
+                          style: TextStyle(
+                              color: isOnline ? Colors.green[700] : Colors.grey),
+                        ),
+                      ],
+                    ),
+                    trailing: const Icon(Icons.chat, color: kPrimaryBlue),
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => ChatScreen(
+                            myPhone: widget.myPhone,
+                            myName: widget.myName,
+                            peerPhone: peerPhone,
+                            peerName: peerName,
+                          ),
+                        ),
+                      );
+                    },
+                  );
+                },
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class SettingsTab extends StatelessWidget {
+  final String myPhone;
+  final String myName;
+  final ValueChanged<String> onNameChanged;
+  final VoidCallback onLogout;
+
+  const SettingsTab({
+    super.key,
+    required this.myPhone,
+    required this.myName,
+    required this.onNameChanged,
+    required this.onLogout,
+  });
+
+  DatabaseReference get _db =>
+      FirebaseDatabase.instanceFor(app: Firebase.app(), databaseURL: kDbUrl)
+          .ref();
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder(
+      stream: _db.child('users').child(myPhone).onValue,
+      builder: (context, AsyncSnapshot<DatabaseEvent> snap) {
+        String photoB64 = '';
+        String displayName = myName;
+        if (snap.hasData && snap.data!.snapshot.value != null) {
+          final d = Map.from(snap.data!.snapshot.value as Map);
+          photoB64 = (d['photoBase64'] ?? '').toString();
+          displayName = (d['name'] ?? myName).toString();
+        }
+
+        return ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            Card(
+              elevation: 2,
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14)),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Row(
+                  children: [
+                    CircleAvatar(
+                      radius: 32,
+                      backgroundColor: kPrimaryBlue,
+                      backgroundImage: photoB64.isNotEmpty
+                          ? MemoryImage(base64Decode(photoB64))
+                          : null,
+                      child: photoB64.isEmpty
+                          ? Text(
+                              displayName.isNotEmpty
+                                  ? displayName[0].toUpperCase()
+                                  : '?',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 26,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            )
+                          : null,
+                    ),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(displayName,
+                              style: const TextStyle(
+                                  fontSize: 20, fontWeight: FontWeight.bold)),
+                          const SizedBox(height: 4),
+                          Text(myPhone,
+                              style: TextStyle(
+                                  fontSize: 15, color: Colors.grey[700])),
+                        ],
+                      ),
                     ),
                   ],
                 ),
-              ],
-            );
-          },
-        ),
-      ),
-      body: Column(
-        children: [
-          if (_uploading) const LinearProgressIndicator(),
-          Expanded(
-            child: StreamBuilder(
-              stream: _db
-                  .child('chats')
-                  .child(_chatId)
-                  .orderByChild('timestamp')
-                  .onValue,
-              builder: (context, AsyncSnapshot<DatabaseEvent> snapshot) {
-                if (!snapshot.hasData) {
-                  return const Center(child: CircularProgressIndicator());
+              ),
+            ),
+            const SizedBox(height: 16),
+            ListTile(
+              leading: const Icon(Icons.account_circle, color: kPrimaryBlue),
+              title: const Text('Account Settings',
+                  style: TextStyle(fontWeight: FontWeight.bold)),
+              subtitle: const Text('Profile Photo, Nickname'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () async {
+                final updated = await Navigator.push<String>(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => AccountSettingsScreen(
+                      myPhone: myPhone,
+                      initialName: displayName,
+                    ),
+                  ),
+                );
+                if (updated != null && updated.isNotEmpty) {
+                  onNameChanged(updated);
                 }
-                final raw = snapshot.data!.snapshot.value;
-                if (raw == null) {
-                  return const Center(
-                    child: Text('Send a message to start chatting!'),
-                  );
-                }
-                final map = Map.from(raw as Map);
-                final messages = map.values
-                    .map((e) => Map.from(e as Map))
-                    .toList()
-                  ..sort((a, b) =>
-                      (a['timestamp'] ?? 0).compareTo(b['timestamp'] ?? 0));
-
-                WidgetsBinding.instance.addPostFrameCallback((_) {
-                  if (_scrollCtrl.hasClients) {
-                    _scrollCtrl.jumpTo(_scrollCtrl.position.maxScrollExtent);
-                  }
-                });
-
-                return ListView.builder(
-                  controller: _scrollCtrl,
-                  padding: const EdgeInsets.all(10),
-                  itemCount: messages.length,
-                  itemBuilder: (context, idx) {
-                    final m = messages[idx];
-                    final isMe = m['sender'] == widget.myPhone;
-                    final type = m['type'] ?? 'text';
-                    final ts = m['timestamp'] ?? 0;
-                    final timeStr = DateFormat('hh:mm a')
-                        .format(DateTime.fromMillisecondsSinceEpoch(ts));
-
-                    return Align(
-                      alignment:
-                          isMe ? Alignment.centerRight : Alignment.centerLeft,
-                      child: GestureDetector(
-                        onLongPress: () =>
-                            _confirmDeleteMessage(m['id'].toString()),
-                        child: Container(
-                          margin: const EdgeInsets.symmetric(vertical: 4),
-                          padding: const EdgeInsets.all(10),
-                          constraints: BoxConstraints(
-                            maxWidth: MediaQuery.of(context).size.width * 0.75,
-                          ),
-                          decoration: BoxDecoration(
-                            color: isMe ? kLightBlueBubble : Colors.white,
-                            borderRadius: BorderRadius.circular(14),
-                            boxShadow: const [
-                              BoxShadow(
-                                color: Colors.black12,
-                                blurRadius: 2,
-                                offset: Offset(0, 1),
-                              )
-                            ],
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.end,
-                            children: [
-                              if (type == 'text')
-                                Text(
-                                  m['text'] ?? '',
-                                  style: const TextStyle(fontSize: 16),
-                                ),
-                              if (type == 'image') ...[
-                                Builder(builder: (_) {
-                                  final bytes =
-                                      base64Decode(m['fileBase64'] ?? '');
-                                  return GestureDetector(
-                                    onTap: () => _openFullImage(bytes),
-                                    child: ClipRRect(
-                                      borderRadius: BorderRadius.circular(8),
-                                      child: Image.memory(bytes,
-                                          height: 200, fit: BoxFit.cover),
-                                    ),
-                                  );
-                                }),
-                              ],
-                              if (type == 'pdf') ...[
-                                InkWell(
-                                  onTap: () => _openPdf(
-                                      m['fileBase64'] ?? '',
-                                      m['fileName'] ?? 'document.pdf'),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      const Icon(Icons.picture_as_pdf,
-                                          color: Colors.red, size: 32),
-                                      const SizedBox(width: 8),
-                                      Flexible(
-                                        child: Text(
-                                          m['fileName'] ?? 'PDF Document',
-                                          style: const TextStyle(
-                                            fontWeight: FontWeight.bold,
-                                            decoration:
-                                                TextDecoration.underline,
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                              const SizedBox(height: 4),
-                              Text(
-                                timeStr,
-                                style: TextStyle(
-                                    fontSize: 10, color: Colors.grey[600]),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    );
-                  },
+              },
+            ),
+            const Divider(),
+            ListTile(
+              leading: const Icon(Icons.chat, color: kPrimaryBlue),
+              title: const Text('Chat Settings',
+                  style: TextStyle(fontWeight: FontWeight.bold)),
+              subtitle: const Text('Block Number, Hide Number, Notification'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => ChatSettingsScreen(myPhone: myPhone),
+                  ),
                 );
               },
             ),
-          ),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-            color: const Color(0xFFF7F2EC),
-            child: Row(
-              children: [
-                IconButton(
-                  icon: const Icon(Icons.photo, color: kPrimaryBlue),
-                  tooltip: 'Send Photo',
-                  onPressed: _uploading ? null : _pickAndSendPhoto,
-                ),
-                IconButton(
-                  icon: const Icon(Icons.picture_as_pdf, color: Colors.red),
-                  tooltip: 'Send PDF',
-                  onPressed: _uploading ? null : _pickAndSendPdf,
-                ),
-                Expanded(
-                  child: TextField(
-                    controller: _msgCtrl,
-                    textInputAction: TextInputAction.send,
-                    onSubmitted: (_) => _sendText(),
-                    decoration: InputDecoration(
-                      hintText: 'Type a message...',
-                      filled: true,
-                      fillColor: Colors.white,
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(24),
-                        borderSide: BorderSide.none,
+            const Divider(),
+            ListTile(
+              leading: const Icon(Icons.logout, color: Colors.red),
+              title: const Text(
+                'Logout',
+                style:
+                    TextStyle(color: Colors.red, fontWeight: FontWeight.bold),
+              ),
+              subtitle: const Text('Sign out from this account'),
+              onTap: () {
+                showDialog(
+                  context: context,
+                  builder: (_) => AlertDialog(
+                    title: const Text('Logout?'),
+                    content: const Text(
+                        'You will need your phone number and PIN to log back in.'),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(context),
+                        child: const Text('Cancel'),
                       ),
-                      contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 16, vertical: 10),
-                    ),
+                      TextButton(
+                        onPressed: () {
+                          Navigator.pop(context);
+                          onLogout();
+                        },
+                        child: const Text('Logout',
+                            style: TextStyle(color: Colors.red)),
+                      ),
+                    ],
                   ),
-                ),
-                const SizedBox(width: 6),
-                CircleAvatar(
-                  backgroundColor: kPrimaryBlue,
-                  child: IconButton(
-                    icon: const Icon(Icons.send, color: Colors.white),
-                    onPressed: _sendText,
-                  ),
-                ),
-              ],
+                );
+              },
             ),
-          ),
-        ],
-      ),
+          ],
+        );
+      },
     );
   }
 }
