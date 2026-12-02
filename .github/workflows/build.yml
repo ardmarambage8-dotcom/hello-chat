@@ -29,7 +29,7 @@ jobs:
           cp google-services.json android/app/google-services.json
 
           python3 - << 'EOF'
-          import json, os, re
+          import json, os, re, shutil
 
           # 1. Generate lib/firebase_options.dart directly from google-services.json
           with open('google-services.json') as f:
@@ -58,7 +58,16 @@ jobs:
           with open('lib/firebase_options.dart', 'w') as f:
               f.write(dart_code)
 
-          # 2. Patch Android Gradle (supports both .kts and .gradle)
+          # 2. Fix MainActivity.kt package path (com.aruna.hello_chat -> com.aruna.hello)
+          old_dir = 'android/app/src/main/kotlin/com/aruna/hello_chat'
+          new_dir = 'android/app/src/main/kotlin/com/aruna/hello'
+          os.makedirs(new_dir, exist_ok=True)
+          with open(os.path.join(new_dir, 'MainActivity.kt'), 'w') as f:
+              f.write('package com.aruna.hello\n\nimport io.flutter.embedding.android.FlutterActivity\n\nclass MainActivity: FlutterActivity()\n')
+          if os.path.exists(old_dir):
+              shutil.rmtree(old_dir)
+
+          # 3. Patch Android Gradle (supports both .kts and .gradle)
           if os.path.exists('android/app/build.gradle.kts'):
               with open('android/app/build.gradle.kts') as f:
                   g = f.read()
@@ -78,7 +87,7 @@ jobs:
               with open('android/app/build.gradle', 'w') as f:
                   f.write(g)
 
-          # 3. Patch AndroidManifest.xml
+          # 4. Patch AndroidManifest.xml
           manifest_path = 'android/app/src/main/AndroidManifest.xml'
           with open(manifest_path) as f:
               m = f.read()
