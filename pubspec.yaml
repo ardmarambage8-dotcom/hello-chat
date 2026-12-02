@@ -1,10 +1,10 @@
 name: hello_chat
-description: Hello - Simple & Fast Chat App
+description: Hello Chat Application
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.4.0+1
 
 environment:
-  sdk: '>=3.0.0 <4.0.0'
+  sdk: '>=3.4.0 <4.0.0'
 
 dependencies:
   flutter:
@@ -16,8 +16,10 @@ dependencies:
   file_picker: ^8.1.2
   path_provider: ^2.1.4
   open_filex: ^4.5.0
-  flutter_local_notifications: ^17.2.2
+  flutter_local_notifications: ^17.2.3
   intl: ^0.19.0
+  record: ^5.1.2
+  audioplayers: ^6.1.0
 
 dev_dependencies:
   flutter_test:
