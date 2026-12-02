@@ -1,681 +1,405 @@
-import 'dart:convert';
+import 'dart:async';
+import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_database/firebase_database.dart';
-import 'package:intl/intl.dart';
-import 'main.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'firebase_options.dart';
 import 'auth_screens.dart';
-import 'chat_screen.dart';
+import 'tabs.dart';
 
-class ChatsTab extends StatelessWidget {
-  final String myPhone;
-  final String myName;
+const String kDbUrl =
+    'https://hello-chat-app-36ce0-default-rtdb.asia-southeast1.firebasedatabase.app';
 
-  const ChatsTab({super.key, required this.myPhone, required this.myName});
+const Color kPrimaryBlue = Color(0xFF2196F3);
+const Color kLightBlueBubble = Color(0xFFD6ECFF);
+const Color kDarkBlueBubble = Color(0xFF1565C0);
+const Color kLightBrownBg = Color(0xFFEFE4D8);
+const Color kDarkBrownBg = Color(0xFF231D18);
 
-  DatabaseReference get _db =>
-      FirebaseDatabase.instanceFor(app: Firebase.app(), databaseURL: kDbUrl)
-          .ref();
+final FlutterLocalNotificationsPlugin flutterLocalNotificationsPlugin =
+    FlutterLocalNotificationsPlugin();
 
-  Future<void> _acceptRequest(BuildContext context, Map req) async {
-    final peerPhone = req['senderPhone'].toString();
-    final peerName = req['senderName'].toString();
-    final preview = req['preview'].toString();
-    final ts = req['timestamp'] ?? DateTime.now().millisecondsSinceEpoch;
+Future<void> initNotifications() async {
+  try {
+    const AndroidInitializationSettings androidSettings =
+        AndroidInitializationSettings('@mipmap/ic_launcher');
+    const InitializationSettings initSettings =
+        InitializationSettings(android: androidSettings);
+    await flutterLocalNotificationsPlugin.initialize(initSettings);
 
-    await _db.child('recent_chats').child(myPhone).child(peerPhone).set({
-      'peerPhone': peerPhone,
-      'peerName': peerName,
-      'lastMessage': preview,
-      'timestamp': ts,
-    });
-
-    await _db.child('recent_chats').child(peerPhone).child(myPhone).set({
-      'peerPhone': myPhone,
-      'peerName': myName,
-      'lastMessage': preview,
-      'timestamp': ts,
-    });
-
-    await _db.child('chat_requests').child(myPhone).child(peerPhone).remove();
-
-    if (context.mounted) {
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (_) => ChatScreen(
-            myPhone: myPhone,
-            myName: myName,
-            peerPhone: peerPhone,
-            peerName: peerName,
-          ),
-        ),
-      );
-    }
-  }
-
-  Future<void> _declineRequest(String peerPhone) async {
-    final list = [myPhone, peerPhone]..sort();
-    final chatId = '${list[0]}_${list[1]}';
-    await _db.child('chat_requests').child(myPhone).child(peerPhone).remove();
-    await _db.child('chats').child(chatId).remove();
-  }
-
-  void _confirmDeleteChat(
-      BuildContext context, String peerPhone, String peerName) {
-    showDialog(
-      context: context,
-      builder: (_) => AlertDialog(
-        title: Text('Delete $peerName?'),
-        content: const Text(
-            'Do you want to remove this chat and delete all messages?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () async {
-              final list = [myPhone, peerPhone]..sort();
-              final chatId = '${list[0]}_${list[1]}';
-              await _db
-                  .child('recent_chats')
-                  .child(myPhone)
-                  .child(peerPhone)
-                  .remove();
-              await _db.child('chats').child(chatId).remove();
-              if (context.mounted) Navigator.pop(context);
-            },
-            child: const Text('Delete', style: TextStyle(color: Colors.red)),
-          ),
-        ],
-      ),
+    const AndroidNotificationChannel channel = AndroidNotificationChannel(
+      'hello_chat_channel',
+      'Hello Messages',
+      description: 'Notifications for new messages in Hello',
+      importance: Importance.max,
+      playSound: true,
     );
+    await flutterLocalNotificationsPlugin
+        .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin>()
+        ?.createNotificationChannel(channel);
+  } catch (e) {
+    debugPrint('Notification init skipped: $e');
   }
+}
+
+Future<void> requestNotifPermissionSafe() async {
+  try {
+    final androidPlugin =
+        flutterLocalNotificationsPlugin.resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin>();
+    await androidPlugin?.requestNotificationsPermission();
+  } catch (e) {
+    debugPrint('Notification permission skipped: $e');
+  }
+}
+
+Future<void> showMessageNotification(String senderName, String body) async {
+  try {
+    const AndroidNotificationDetails androidDetails =
+        AndroidNotificationDetails(
+      'hello_chat_channel',
+      'Hello Messages',
+      channelDescription: 'Notifications for new messages in Hello',
+      importance: Importance.max,
+      priority: Priority.high,
+      playSound: true,
+      enableVibration: true,
+    );
+    const NotificationDetails details =
+        NotificationDetails(android: androidDetails);
+    await flutterLocalNotificationsPlugin.show(
+      DateTime.now().millisecondsSinceEpoch ~/ 1000,
+      senderName,
+      body,
+      details,
+    );
+  } catch (e) {
+    debugPrint('Show notification error: $e');
+  }
+}
+
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  String? initError;
+  try {
+    await Firebase.initializeApp(options: DefaultFirebaseOptions.android);
+  } catch (e) {
+    initError = e.toString();
+  }
+  await initNotifications();
+  runApp(HelloApp(initError: initError));
+}
+
+class HelloApp extends StatelessWidget {
+  final String? initError;
+  const HelloApp({super.key, this.initError});
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return StreamBuilder(
-      stream: _db.child('chat_requests').child(myPhone).onValue,
-      builder: (context, AsyncSnapshot<DatabaseEvent> reqSnap) {
-        final requests = [];
-        if (reqSnap.hasData && reqSnap.data!.snapshot.value != null) {
-          final rawReq = Map.from(reqSnap.data!.snapshot.value as Map);
-          for (final entry in rawReq.values) {
-            requests.add(Map.from(entry as Map));
-          }
-        }
-
-        return StreamBuilder(
-          stream: _db.child('recent_chats').child(myPhone).onValue,
-          builder: (context, AsyncSnapshot<DatabaseEvent> snapshot) {
-            final chatItems = [];
-            if (snapshot.hasData && snapshot.data!.snapshot.value != null) {
-              final raw = Map.from(snapshot.data!.snapshot.value as Map);
-              for (final entry in raw.values) {
-                chatItems.add(Map.from(entry as Map));
-              }
-              chatItems.sort((a, b) =>
-                  (b['timestamp'] ?? 0).compareTo(a['timestamp'] ?? 0));
-            }
-
-            return ListView(
-              children: [
-                if (requests.isNotEmpty) ...[
-                  Container(
-                    color: isDark ? Colors.blueGrey[900] : Colors.blue[50],
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 16, vertical: 8),
-                    child: Text(
-                      'Chat Requests (${requests.length})',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.bold,
-                        color: kPrimaryBlue,
-                      ),
-                    ),
+    return MaterialApp(
+      title: 'Hello',
+      debugShowCheckedModeBanner: false,
+      themeMode: ThemeMode.system,
+      theme: ThemeData(
+        brightness: Brightness.light,
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: kPrimaryBlue,
+          primary: kPrimaryBlue,
+          brightness: Brightness.light,
+        ),
+        useMaterial3: true,
+      ),
+      darkTheme: ThemeData(
+        brightness: Brightness.dark,
+        scaffoldBackgroundColor: const Color(0xFF12151A),
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: kPrimaryBlue,
+          primary: const Color(0xFF42A5F5),
+          brightness: Brightness.dark,
+        ),
+        useMaterial3: true,
+      ),
+      home: initError != null
+          ? Scaffold(
+              body: Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Text(
+                    'Firebase Error:\n$initError',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Colors.red, fontSize: 16),
                   ),
-                  ...requests.map((r) {
-                    final sPhone = r['senderPhone'].toString();
-                    final sName = r['senderName'].toString();
-                    final prev = r['preview'].toString();
-                    return Card(
-                      margin: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 4),
-                      child: ListTile(
-                        leading: CircleAvatar(
-                          backgroundColor: Colors.orange,
-                          child: Text(
-                            sName.isNotEmpty ? sName[0].toUpperCase() : '?',
-                            style: const TextStyle(color: Colors.white),
-                          ),
-                        ),
-                        title: Text('$sName ($sPhone)',
-                            style:
-                                const TextStyle(fontWeight: FontWeight.bold)),
-                        subtitle: Text('Message: $prev',
-                            maxLines: 1, overflow: TextOverflow.ellipsis),
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            IconButton(
-                              icon: const Icon(Icons.check_circle,
-                                  color: Colors.green, size: 28),
-                              tooltip: 'Accept',
-                              onPressed: () => _acceptRequest(context, r),
-                            ),
-                            IconButton(
-                              icon: const Icon(Icons.cancel,
-                                  color: Colors.red, size: 28),
-                              tooltip: 'Decline',
-                              onPressed: () => _declineRequest(sPhone),
-                            ),
-                          ],
-                        ),
-                      ),
-                    );
-                  }),
-                  const Divider(thickness: 1.5),
-                ],
-                ListTile(
-                  leading: const CircleAvatar(
-                    radius: 24,
-                    backgroundColor: kPrimaryBlue,
-                    child: Icon(Icons.bookmark, color: Colors.white),
-                  ),
-                  title: Text(
-                    '$myName (Saved Messages)',
-                    style: const TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                  subtitle: const Text('Personal notes, photos & files'),
-                  onTap: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => ChatScreen(
-                          myPhone: myPhone,
-                          myName: myName,
-                          peerPhone: myPhone,
-                          peerName: 'Saved Messages',
-                        ),
-                      ),
-                    );
-                  },
                 ),
-                const Divider(height: 1),
-                ...chatItems.map((c) {
-                  final peerPhone = (c['peerPhone'] ?? '').toString();
-                  final peerName = (c['peerName'] ?? peerPhone).toString();
-                  final lastMsg = (c['lastMessage'] ?? '').toString();
-                  final ts = (c['timestamp'] ?? 0) as int;
-                  final timeStr = ts > 0
-                      ? DateFormat('hh:mm a')
-                          .format(DateTime.fromMillisecondsSinceEpoch(ts))
-                      : '';
-
-                  return Column(
-                    children: [
-                      ListTile(
-                        leading: CircleAvatar(
-                          radius: 24,
-                          backgroundColor: kPrimaryBlue,
-                          child: Text(
-                            peerName.isNotEmpty
-                                ? peerName[0].toUpperCase()
-                                : '?',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 18,
-                            ),
-                          ),
-                        ),
-                        title: Text(peerName,
-                            style:
-                                const TextStyle(fontWeight: FontWeight.bold)),
-                        subtitle: Text(lastMsg,
-                            maxLines: 1, overflow: TextOverflow.ellipsis),
-                        trailing: Text(timeStr,
-                            style: TextStyle(
-                                fontSize: 12, color: Colors.grey[500])),
-                        onLongPress: () =>
-                            _confirmDeleteChat(context, peerPhone, peerName),
-                        onTap: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) => ChatScreen(
-                                myPhone: myPhone,
-                                myName: myName,
-                                peerPhone: peerPhone,
-                                peerName: peerName,
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-                      const Divider(height: 1),
-                    ],
-                  );
-                }),
-              ],
-            );
-          },
-        );
-      },
-    );
-  }
-}
-
-class FriendsTab extends StatefulWidget {
-  final String myPhone;
-  final String myName;
-
-  const FriendsTab({super.key, required this.myPhone, required this.myName});
-
-  @override
-  State<FriendsTab> createState() => _FriendsTabState();
-}
-
-class _FriendsTabState extends State<FriendsTab> {
-  String _search = '';
-
-  DatabaseReference get _db =>
-      FirebaseDatabase.instanceFor(app: Firebase.app(), databaseURL: kDbUrl)
-          .ref();
-
-  void _confirmDeleteFriend(String peerPhone, String peerName) {
-    showDialog(
-      context: context,
-      builder: (_) => AlertDialog(
-        title: Text('Delete $peerName?'),
-        content: const Text(
-            'Do you want to delete this friend and remove your chat history?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () async {
-              final list = [widget.myPhone, peerPhone]..sort();
-              final chatId = '${list[0]}_${list[1]}';
-              await _db
-                  .child('deleted_friends')
-                  .child(widget.myPhone)
-                  .child(peerPhone)
-                  .set(true);
-              await _db
-                  .child('recent_chats')
-                  .child(widget.myPhone)
-                  .child(peerPhone)
-                  .remove();
-              await _db.child('chats').child(chatId).remove();
-              if (mounted) Navigator.pop(context);
-            },
-            child: const Text('Delete', style: TextStyle(color: Colors.red)),
-          ),
-        ],
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.all(10),
-          child: TextField(
-            onChanged: (v) => setState(() => _search = v.toLowerCase()),
-            decoration: InputDecoration(
-              hintText: 'Search by name or phone number...',
-              prefixIcon: const Icon(Icons.search),
-              filled: true,
-              fillColor: isDark ? Colors.grey[850] : Colors.grey[200],
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(25),
-                borderSide: BorderSide.none,
               ),
-              contentPadding: const EdgeInsets.symmetric(vertical: 0),
-            ),
-          ),
-        ),
-        Expanded(
-          child: StreamBuilder(
-            stream: _db.child('deleted_friends').child(widget.myPhone).onValue,
-            builder: (context, AsyncSnapshot<DatabaseEvent> delSnap) {
-              final deletedSet = <String>{};
-              if (delSnap.hasData && delSnap.data!.snapshot.value != null) {
-                final delMap = Map.from(delSnap.data!.snapshot.value as Map);
-                deletedSet.addAll(delMap.keys.map((e) => e.toString()));
-              }
-
-              return StreamBuilder(
-                stream: _db.child('users').onValue,
-                builder: (context, AsyncSnapshot<DatabaseEvent> snapshot) {
-                  if (!snapshot.hasData) {
-                    return const Center(child: CircularProgressIndicator());
-                  }
-                  final raw = snapshot.data!.snapshot.value;
-                  if (raw == null) {
-                    return const Center(child: Text('No users found yet.'));
-                  }
-                  final usersMap = Map.from(raw as Map);
-                  final users = usersMap.values
-                      .map((e) => Map.from(e as Map))
-                      .where((u) =>
-                          u['phone'] != widget.myPhone &&
-                          !deletedSet.contains(u['phone'].toString()))
-                      .where((u) {
-                    final n = (u['name'] ?? '').toString().toLowerCase();
-                    final p = u['hideNumber'] == true
-                        ? ''
-                        : (u['phone'] ?? '').toString();
-                    return n.contains(_search) || p.contains(_search);
-                  }).toList();
-
-                  if (users.isEmpty) {
-                    return const Center(child: Text('No friends found.'));
-                  }
-
-                  return ListView.separated(
-                    itemCount: users.length,
-                    separatorBuilder: (_, __) => const Divider(height: 1),
-                    itemBuilder: (context, index) {
-                      final u = users[index];
-                      final peerPhone = u['phone'].toString();
-                      final peerName = u['name'].toString();
-                      final isOnline = u['online'] == true;
-                      final hideNum = u['hideNumber'] == true;
-                      final photoB64 = (u['photoBase64'] ?? '').toString();
-
-                      return ListTile(
-                        leading: Stack(
-                          children: [
-                            CircleAvatar(
-                              radius: 24,
-                              backgroundColor: kPrimaryBlue,
-                              backgroundImage: photoB64.isNotEmpty
-                                  ? MemoryImage(base64Decode(photoB64))
-                                  : null,
-                              child: photoB64.isEmpty
-                                  ? Text(
-                                      peerName.isNotEmpty
-                                          ? peerName[0].toUpperCase()
-                                          : '?',
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 18,
-                                      ),
-                                    )
-                                  : null,
-                            ),
-                            Positioned(
-                              right: 0,
-                              bottom: 0,
-                              child: Container(
-                                width: 14,
-                                height: 14,
-                                decoration: BoxDecoration(
-                                  color: isOnline ? Colors.green : Colors.red,
-                                  shape: BoxShape.circle,
-                                  border:
-                                      Border.all(color: Colors.white, width: 2),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        title: Text(peerName,
-                            style:
-                                const TextStyle(fontWeight: FontWeight.bold)),
-                        subtitle: Row(
-                          children: [
-                            Container(
-                              width: 8,
-                              height: 8,
-                              margin: const EdgeInsets.only(right: 6),
-                              decoration: BoxDecoration(
-                                color: isOnline ? Colors.green : Colors.red,
-                                shape: BoxShape.circle,
-                              ),
-                            ),
-                            Text(
-                              isOnline
-                                  ? 'Online'
-                                  : (hideNum ? 'Hidden Number' : peerPhone),
-                              style: TextStyle(
-                                  color: isOnline ? Colors.green : Colors.grey),
-                            ),
-                          ],
-                        ),
-                        trailing: const Icon(Icons.chat, color: kPrimaryBlue),
-                        onLongPress: () =>
-                            _confirmDeleteFriend(peerPhone, peerName),
-                        onTap: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) => ChatScreen(
-                                myPhone: widget.myPhone,
-                                myName: widget.myName,
-                                peerPhone: peerPhone,
-                                peerName: peerName,
-                              ),
-                            ),
-                          );
-                        },
-                      );
-                    },
-                  );
-                },
-              );
-            },
-          ),
-        ),
-      ],
+            )
+          : const AuthGate(),
     );
   }
 }
 
-class SettingsTab extends StatelessWidget {
+class MainNavigationScreen extends StatefulWidget {
   final String myPhone;
   final String myName;
-  final ValueChanged<String> onNameChanged;
-  final VoidCallback onLogout;
-
-  const SettingsTab({
+  const MainNavigationScreen({
     super.key,
     required this.myPhone,
     required this.myName,
-    required this.onNameChanged,
-    required this.onLogout,
   });
+
+  @override
+  State<MainNavigationScreen> createState() => _MainNavigationScreenState();
+}
+
+class _MainNavigationScreenState extends State<MainNavigationScreen>
+    with WidgetsBindingObserver {
+  int _currentIndex = 0;
+  late String _currentName;
+  StreamSubscription? _notifySub;
 
   DatabaseReference get _db =>
       FirebaseDatabase.instanceFor(app: Firebase.app(), databaseURL: kDbUrl)
           .ref();
 
   @override
-  Widget build(BuildContext context) {
-    return StreamBuilder(
-      stream: _db.child('users').child(myPhone).onValue,
-      builder: (context, AsyncSnapshot<DatabaseEvent> snap) {
-        String photoB64 = '';
-        String displayName = myName;
-        if (snap.hasData && snap.data!.snapshot.value != null) {
-          final d = Map.from(snap.data!.snapshot.value as Map);
-          photoB64 = (d['photoBase64'] ?? '').toString();
-          displayName = (d['name'] ?? myName).toString();
-        }
+  void initState() {
+    super.initState();
+    _currentName = widget.myName;
+    WidgetsBinding.instance.addObserver(this);
+    requestNotifPermissionSafe();
+    _setOnline(true);
+    _listenForIncomingNotifications();
+  }
 
-        return ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            Card(
-              elevation: 2,
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14)),
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Row(
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _notifySub?.cancel();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _setOnline(true);
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      _setOnline(false);
+    }
+  }
+
+  Future<void> _setOnline(bool status) async {
+    try {
+      await _db.child('users').child(widget.myPhone).update({
+        'online': status,
+        'lastSeen': ServerValue.timestamp,
+      });
+    } catch (_) {}
+  }
+
+  void _listenForIncomingNotifications() {
+    _notifySub = _db
+        .child('notifications')
+        .child(widget.myPhone)
+        .onChildAdded
+        .listen((e) async {
+      if (e.snapshot.value == null) return;
+      final prefs = await SharedPreferences.getInstance();
+      final enabled = prefs.getBool('notif_enabled') ?? true;
+      final data = Map.from(e.snapshot.value as Map);
+      if (enabled) {
+        await showMessageNotification(
+          data['senderName'] ?? 'Hello',
+          data['preview'] ?? 'New message',
+        );
+      }
+      e.snapshot.ref.remove();
+    });
+  }
+
+  Future<void> _logout() async {
+    await _setOnline(false);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.clear();
+    if (!mounted) return;
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(builder: (_) => const LoginScreen()),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final titles = ['Hello', 'Friends', 'Settings'];
+
+    final pages = [
+      ChatsTab(myPhone: widget.myPhone, myName: _currentName),
+      FriendsTab(myPhone: widget.myPhone, myName: _currentName),
+      SettingsTab(
+        myPhone: widget.myPhone,
+        myName: _currentName,
+        onNameChanged: (newName) => setState(() => _currentName = newName),
+        onLogout: _logout,
+      ),
+    ];
+
+    return Scaffold(
+      extendBody: true,
+      appBar: AppBar(
+        backgroundColor: isDark ? const Color(0xFF1565C0) : kPrimaryBlue,
+        foregroundColor: Colors.white,
+        elevation: 1,
+        title: Text(
+          titles[_currentIndex],
+          style: const TextStyle(fontWeight: FontWeight.bold),
+        ),
+      ),
+      body: Padding(
+        padding: const EdgeInsets.only(bottom: 86),
+        child: IndexedStack(index: _currentIndex, children: pages),
+      ),
+      bottomNavigationBar: DarkGlassLensNavBar(
+        currentIndex: _currentIndex,
+        onTap: (idx) => setState(() => _currentIndex = idx),
+      ),
+    );
+  }
+}
+
+class DarkGlassLensNavBar extends StatelessWidget {
+  final int currentIndex;
+  final ValueChanged<int> onTap;
+
+  const DarkGlassLensNavBar({
+    super.key,
+    required this.currentIndex,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final alignments = [
+      Alignment.centerLeft,
+      Alignment.center,
+      Alignment.centerRight,
+    ];
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(34),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+          child: Container(
+            height: 68,
+            padding: const EdgeInsets.all(6),
+            decoration: BoxDecoration(
+              color: const Color(0xFF141820).withOpacity(0.86),
+              borderRadius: BorderRadius.circular(34),
+              border: Border.all(
+                color: Colors.white.withOpacity(0.18),
+                width: 1.4,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withOpacity(0.38),
+                  blurRadius: 20,
+                  offset: const Offset(0, 8),
+                ),
+              ],
+            ),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final itemWidth = constraints.maxWidth / 3;
+                return Stack(
                   children: [
-                    CircleAvatar(
-                      radius: 32,
-                      backgroundColor: kPrimaryBlue,
-                      backgroundImage: photoB64.isNotEmpty
-                          ? MemoryImage(base64Decode(photoB64))
-                          : null,
-                      child: photoB64.isEmpty
-                          ? Text(
-                              displayName.isNotEmpty
-                                  ? displayName[0].toUpperCase()
-                                  : '?',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 26,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            )
-                          : null,
+                    Row(
+                      children: [
+                        _navItem(0, Icons.chat_bubble_rounded, 'Chats'),
+                        _navItem(1, Icons.people_alt_rounded, 'Friends'),
+                        _navItem(2, Icons.settings_rounded, 'Settings'),
+                      ],
                     ),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(displayName,
-                              style: const TextStyle(
-                                  fontSize: 20, fontWeight: FontWeight.bold)),
-                          const SizedBox(height: 4),
-                          Text(myPhone,
-                              style: TextStyle(
-                                  fontSize: 15, color: Colors.grey[500])),
-                        ],
+                    IgnorePointer(
+                      child: AnimatedAlign(
+                        duration: const Duration(milliseconds: 300),
+                        curve: Curves.easeOutCubic,
+                        alignment: alignments[currentIndex],
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(28),
+                          child: BackdropFilter(
+                            filter: ImageFilter.blur(sigmaX: 2.2, sigmaY: 2.2),
+                            child: Container(
+                              width: itemWidth,
+                              height: double.infinity,
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  colors: [
+                                    Colors.white.withOpacity(0.26),
+                                    Colors.lightBlueAccent.withOpacity(0.14),
+                                    Colors.white.withOpacity(0.06),
+                                  ],
+                                  begin: Alignment.topLeft,
+                                  end: Alignment.bottomRight,
+                                ),
+                                borderRadius: BorderRadius.circular(28),
+                                border: Border.all(
+                                  color: Colors.white.withOpacity(0.55),
+                                  width: 1.3,
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.lightBlueAccent
+                                        .withOpacity(0.22),
+                                    blurRadius: 12,
+                                    spreadRadius: 1,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
                       ),
                     ),
                   ],
-                ),
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _navItem(int idx, IconData icon, String label) {
+    final selected = currentIndex == idx;
+    return Expanded(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => onTap(idx),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              icon,
+              size: 23,
+              color: selected ? Colors.lightBlueAccent : Colors.grey[400],
+            ),
+            const SizedBox(height: 3),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: selected ? FontWeight.bold : FontWeight.w500,
+                color: selected ? Colors.white : Colors.grey[400],
               ),
-            ),
-            const SizedBox(height: 16),
-            ListTile(
-              leading: const Icon(Icons.account_circle, color: kPrimaryBlue),
-              title: const Text('Account Settings',
-                  style: TextStyle(fontWeight: FontWeight.bold)),
-              subtitle: const Text('Profile Photo, Nickname'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () async {
-                final updated = await Navigator.push<String>(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => AccountSettingsScreen(
-                      myPhone: myPhone,
-                      initialName: displayName,
-                    ),
-                  ),
-                );
-                if (updated != null && updated.isNotEmpty) {
-                  onNameChanged(updated);
-                }
-              },
-            ),
-            const Divider(),
-            ListTile(
-              leading: const Icon(Icons.chat, color: kPrimaryBlue),
-              title: const Text('Chat Settings',
-                  style: TextStyle(fontWeight: FontWeight.bold)),
-              subtitle: const Text('Block Number, Hide Number, Notification'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => ChatSettingsScreen(myPhone: myPhone),
-                  ),
-                );
-              },
-            ),
-            const Divider(),
-            ListTile(
-              leading: const Icon(Icons.info_outline, color: kPrimaryBlue),
-              title: const Text('About',
-                  style: TextStyle(fontWeight: FontWeight.bold)),
-              subtitle: const Text('Hello Group • Version 1.3.0'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () {
-                showDialog(
-                  context: context,
-                  builder: (_) => AlertDialog(
-                    title: const Row(
-                      children: [
-                        Icon(Icons.chat_bubble_rounded, color: kPrimaryBlue),
-                        SizedBox(width: 8),
-                        Text('Hello'),
-                      ],
-                    ),
-                    content: const Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Version: 1.3.0',
-                            style: TextStyle(fontWeight: FontWeight.bold)),
-                        SizedBox(height: 8),
-                        Text('Organization: Hello Group'),
-                        SizedBox(height: 4),
-                        Text('Developer: Ruwandipa'),
-                      ],
-                    ),
-                    actions: [
-                      TextButton(
-                        onPressed: () => Navigator.pop(context),
-                        child: const Text('OK'),
-                      ),
-                    ],
-                  ),
-                );
-              },
-            ),
-            const Divider(),
-            ListTile(
-              leading: const Icon(Icons.logout, color: Colors.red),
-              title: const Text(
-                'Logout',
-                style:
-                    TextStyle(color: Colors.red, fontWeight: FontWeight.bold),
-              ),
-              subtitle: const Text('Sign out from this account'),
-              onTap: () {
-                showDialog(
-                  context: context,
-                  builder: (_) => AlertDialog(
-                    title: const Text('Logout?'),
-                    content: const Text(
-                        'You will need your phone number and PIN to log back in.'),
-                    actions: [
-                      TextButton(
-                        onPressed: () => Navigator.pop(context),
-                        child: const Text('Cancel'),
-                      ),
-                      TextButton(
-                        onPressed: () {
-                          Navigator.pop(context);
-                          onLogout();
-                        },
-                        child: const Text('Logout',
-                            style: TextStyle(color: Colors.red)),
-                      ),
-                    ],
-                  ),
-                );
-              },
             ),
           ],
-        );
-      },
+        ),
+      ),
     );
   }
 }
