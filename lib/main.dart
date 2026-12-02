@@ -20,46 +20,67 @@ final FlutterLocalNotificationsPlugin flutterLocalNotificationsPlugin =
     FlutterLocalNotificationsPlugin();
 
 Future<void> initNotifications() async {
-  const AndroidInitializationSettings androidSettings =
-      AndroidInitializationSettings('@mipmap/ic_launcher');
-  const InitializationSettings initSettings =
-      InitializationSettings(android: androidSettings);
-  await flutterLocalNotificationsPlugin.initialize(initSettings);
+  try {
+    const AndroidInitializationSettings androidSettings =
+        AndroidInitializationSettings('@mipmap/ic_launcher');
+    const InitializationSettings initSettings =
+        InitializationSettings(android: androidSettings);
+    await flutterLocalNotificationsPlugin.initialize(initSettings);
+  } catch (e) {
+    debugPrint('Notification init skipped: $e');
+  }
+}
 
-  final androidPlugin =
-      flutterLocalNotificationsPlugin.resolvePlatformSpecificImplementation<
-          AndroidFlutterLocalNotificationsPlugin>();
-  await androidPlugin?.requestNotificationsPermission();
+Future<void> requestNotifPermissionSafe() async {
+  try {
+    final androidPlugin =
+        flutterLocalNotificationsPlugin.resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin>();
+    await androidPlugin?.requestNotificationsPermission();
+  } catch (e) {
+    debugPrint('Notification permission skipped: $e');
+  }
 }
 
 Future<void> showMessageNotification(String senderName, String body) async {
-  const AndroidNotificationDetails androidDetails = AndroidNotificationDetails(
-    'hello_chat_channel',
-    'Hello Messages',
-    channelDescription: 'Notifications for new messages in Hello',
-    importance: Importance.max,
-    priority: Priority.high,
-    playSound: true,
-  );
-  const NotificationDetails details =
-      NotificationDetails(android: androidDetails);
-  await flutterLocalNotificationsPlugin.show(
-    DateTime.now().millisecondsSinceEpoch ~/ 1000,
-    senderName,
-    body,
-    details,
-  );
+  try {
+    const AndroidNotificationDetails androidDetails =
+        AndroidNotificationDetails(
+      'hello_chat_channel',
+      'Hello Messages',
+      channelDescription: 'Notifications for new messages in Hello',
+      importance: Importance.max,
+      priority: Priority.high,
+      playSound: true,
+    );
+    const NotificationDetails details =
+        NotificationDetails(android: androidDetails);
+    await flutterLocalNotificationsPlugin.show(
+      DateTime.now().millisecondsSinceEpoch ~/ 1000,
+      senderName,
+      body,
+      details,
+    );
+  } catch (e) {
+    debugPrint('Show notification error: $e');
+  }
 }
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Firebase.initializeApp();
+  String? initError;
+  try {
+    await Firebase.initializeApp();
+  } catch (e) {
+    initError = e.toString();
+  }
   await initNotifications();
-  runApp(const HelloApp());
+  runApp(HelloApp(initError: initError));
 }
 
 class HelloApp extends StatelessWidget {
-  const HelloApp({super.key});
+  final String? initError;
+  const HelloApp({super.key, this.initError});
 
   @override
   Widget build(BuildContext context) {
@@ -73,7 +94,20 @@ class HelloApp extends StatelessWidget {
         ),
         useMaterial3: true,
       ),
-      home: const AuthGate(),
+      home: initError != null
+          ? Scaffold(
+              body: Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Text(
+                    'Firebase ආරම්භ කිරීමේ දෝෂයකි:\n$initError',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Colors.red, fontSize: 16),
+                  ),
+                ),
+              ),
+            )
+          : const AuthGate(),
     );
   }
 }
@@ -332,7 +366,7 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   String _search = '';
   StreamSubscription? _notifySub;
-  int _appStartTime = DateTime.now().millisecondsSinceEpoch;
+  final int _appStartTime = DateTime.now().millisecondsSinceEpoch;
 
   DatabaseReference get _db =>
       FirebaseDatabase.instanceFor(app: Firebase.app(), databaseURL: kDbUrl)
@@ -342,6 +376,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    requestNotifPermissionSafe();
     _setOnline(true);
     _listenForIncomingNotifications();
   }
@@ -364,10 +399,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _setOnline(bool status) async {
-    await _db.child('users').child(widget.myPhone).update({
-      'online': status,
-      'lastSeen': ServerValue.timestamp,
-    });
+    try {
+      await _db.child('users').child(widget.myPhone).update({
+        'online': status,
+        'lastSeen': ServerValue.timestamp,
+      });
+    } catch (_) {}
   }
 
   void _listenForIncomingNotifications() {
