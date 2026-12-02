@@ -14,7 +14,9 @@ const String kDbUrl =
 
 const Color kPrimaryBlue = Color(0xFF2196F3);
 const Color kLightBlueBubble = Color(0xFFD6ECFF);
+const Color kDarkBlueBubble = Color(0xFF1565C0);
 const Color kLightBrownBg = Color(0xFFEFE4D8);
+const Color kDarkBrownBg = Color(0xFF231D18);
 
 final FlutterLocalNotificationsPlugin flutterLocalNotificationsPlugin =
     FlutterLocalNotificationsPlugin();
@@ -100,10 +102,23 @@ class HelloApp extends StatelessWidget {
     return MaterialApp(
       title: 'Hello',
       debugShowCheckedModeBanner: false,
+      themeMode: ThemeMode.system,
       theme: ThemeData(
+        brightness: Brightness.light,
         colorScheme: ColorScheme.fromSeed(
           seedColor: kPrimaryBlue,
           primary: kPrimaryBlue,
+          brightness: Brightness.light,
+        ),
+        useMaterial3: true,
+      ),
+      darkTheme: ThemeData(
+        brightness: Brightness.dark,
+        scaffoldBackgroundColor: const Color(0xFF12151A),
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: kPrimaryBlue,
+          primary: const Color(0xFF42A5F5),
+          brightness: Brightness.dark,
         ),
         useMaterial3: true,
       ),
@@ -217,6 +232,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final titles = ['Hello', 'Friends', 'Settings'];
 
     final pages = [
@@ -233,7 +249,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
     return Scaffold(
       extendBody: true,
       appBar: AppBar(
-        backgroundColor: kPrimaryBlue,
+        backgroundColor: isDark ? const Color(0xFF1565C0) : kPrimaryBlue,
         foregroundColor: Colors.white,
         elevation: 1,
         title: Text(
@@ -242,10 +258,10 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
         ),
       ),
       body: Padding(
-        padding: const EdgeInsets.only(bottom: 84),
+        padding: const EdgeInsets.only(bottom: 86),
         child: IndexedStack(index: _currentIndex, children: pages),
       ),
-      bottomNavigationBar: GlassSlidingNavBar(
+      bottomNavigationBar: DarkGlassLensNavBar(
         currentIndex: _currentIndex,
         onTap: (idx) => setState(() => _currentIndex = idx),
       ),
@@ -253,11 +269,11 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
   }
 }
 
-class GlassSlidingNavBar extends StatelessWidget {
+class DarkGlassLensNavBar extends StatelessWidget {
   final int currentIndex;
   final ValueChanged<int> onTap;
 
-  const GlassSlidingNavBar({
+  const DarkGlassLensNavBar({
     super.key,
     required this.currentIndex,
     required this.onTap,
@@ -274,24 +290,24 @@ class GlassSlidingNavBar extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(32),
+        borderRadius: BorderRadius.circular(34),
         child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+          filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
           child: Container(
-            height: 64,
+            height: 68,
             padding: const EdgeInsets.all(6),
             decoration: BoxDecoration(
-              color: Colors.white.withOpacity(0.68),
-              borderRadius: BorderRadius.circular(32),
+              color: const Color(0xFF141820).withOpacity(0.86),
+              borderRadius: BorderRadius.circular(34),
               border: Border.all(
-                color: Colors.white.withOpacity(0.85),
-                width: 1.5,
+                color: Colors.white.withOpacity(0.18),
+                width: 1.4,
               ),
               boxShadow: [
                 BoxShadow(
-                  color: Colors.blue.withOpacity(0.14),
-                  blurRadius: 18,
-                  offset: const Offset(0, 6),
+                  color: Colors.black.withOpacity(0.38),
+                  blurRadius: 20,
+                  offset: const Offset(0, 8),
                 ),
               ],
             ),
@@ -300,36 +316,55 @@ class GlassSlidingNavBar extends StatelessWidget {
                 final itemWidth = constraints.maxWidth / 3;
                 return Stack(
                   children: [
-                    AnimatedAlign(
-                      duration: const Duration(milliseconds: 280),
-                      curve: Curves.easeOutCubic,
-                      alignment: alignments[currentIndex],
-                      child: Container(
-                        width: itemWidth,
-                        height: double.infinity,
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            colors: [
-                              kPrimaryBlue.withOpacity(0.28),
-                              Colors.lightBlueAccent.withOpacity(0.16),
-                            ],
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                          ),
-                          borderRadius: BorderRadius.circular(26),
-                          border: Border.all(
-                            color: Colors.white.withOpacity(0.9),
-                            width: 1.2,
-                          ),
-                        ),
-                      ),
-                    ),
+                    // Bottom layer: Icons & Labels
                     Row(
                       children: [
                         _navItem(0, Icons.chat_bubble_rounded, 'Chats'),
                         _navItem(1, Icons.people_alt_rounded, 'Friends'),
                         _navItem(2, Icons.settings_rounded, 'Settings'),
                       ],
+                    ),
+                    // Top layer: Frosted Glass Lens sliding OVER the icons to blur & refract them
+                    IgnorePointer(
+                      child: AnimatedAlign(
+                        duration: const Duration(milliseconds: 300),
+                        curve: Curves.easeOutCubic,
+                        alignment: alignments[currentIndex],
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(28),
+                          child: BackdropFilter(
+                            filter: ImageFilter.blur(sigmaX: 2.2, sigmaY: 2.2),
+                            child: Container(
+                              width: itemWidth,
+                              height: double.infinity,
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  colors: [
+                                    Colors.white.withOpacity(0.26),
+                                    Colors.lightBlueAccent.withOpacity(0.14),
+                                    Colors.white.withOpacity(0.06),
+                                  ],
+                                  begin: Alignment.topLeft,
+                                  end: Alignment.bottomRight,
+                                ),
+                                borderRadius: BorderRadius.circular(28),
+                                border: Border.all(
+                                  color: Colors.white.withOpacity(0.55),
+                                  width: 1.3,
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.lightBlueAccent
+                                        .withOpacity(0.22),
+                                    blurRadius: 12,
+                                    spreadRadius: 1,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
                   ],
                 );
@@ -352,16 +387,16 @@ class GlassSlidingNavBar extends StatelessWidget {
           children: [
             Icon(
               icon,
-              size: 22,
-              color: selected ? kPrimaryBlue : Colors.blueGrey[600],
+              size: 23,
+              color: selected ? Colors.lightBlueAccent : Colors.grey[400],
             ),
-            const SizedBox(height: 2),
+            const SizedBox(height: 3),
             Text(
               label,
               style: TextStyle(
                 fontSize: 11,
                 fontWeight: selected ? FontWeight.bold : FontWeight.w500,
-                color: selected ? kPrimaryBlue : Colors.blueGrey[700],
+                color: selected ? Colors.white : Colors.grey[400],
               ),
             ),
           ],
