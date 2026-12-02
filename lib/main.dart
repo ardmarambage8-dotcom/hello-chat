@@ -26,6 +26,18 @@ Future<void> initNotifications() async {
     const InitializationSettings initSettings =
         InitializationSettings(android: androidSettings);
     await flutterLocalNotificationsPlugin.initialize(initSettings);
+
+    const AndroidNotificationChannel channel = AndroidNotificationChannel(
+      'hello_chat_channel',
+      'Hello Messages',
+      description: 'Notifications for new messages in Hello',
+      importance: Importance.max,
+      playSound: true,
+    );
+    await flutterLocalNotificationsPlugin
+        .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin>()
+        ?.createNotificationChannel(channel);
   } catch (e) {
     debugPrint('Notification init skipped: $e');
   }
@@ -52,6 +64,7 @@ Future<void> showMessageNotification(String senderName, String body) async {
       importance: Importance.max,
       priority: Priority.high,
       playSound: true,
+      enableVibration: true,
     );
     const NotificationDetails details =
         NotificationDetails(android: androidDetails);
@@ -130,7 +143,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
   int _currentIndex = 0;
   late String _currentName;
   StreamSubscription? _notifySub;
-  final int _appStartTime = DateTime.now().millisecondsSinceEpoch;
 
   DatabaseReference get _db =>
       FirebaseDatabase.instanceFor(app: Firebase.app(), databaseURL: kDbUrl)
@@ -182,9 +194,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
       final prefs = await SharedPreferences.getInstance();
       final enabled = prefs.getBool('notif_enabled') ?? true;
       final data = Map.from(e.snapshot.value as Map);
-      final ts = (data['timestamp'] ?? 0) as int;
-      if (enabled && ts >= _appStartTime) {
-        showMessageNotification(
+      if (enabled) {
+        await showMessageNotification(
           data['senderName'] ?? 'Hello',
           data['preview'] ?? 'New message',
         );
