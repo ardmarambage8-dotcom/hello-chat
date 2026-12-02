@@ -1,0 +1,47 @@
+name: Build Hello APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.3'
+          channel: 'stable'
+
+      - name: Setup Android Project
+        run: |
+          flutter create . --org com.aruna --project-name hello_chat
+          mkdir -p android/app
+          cp google-services.json android/app/google-services.json
+
+      - name: Configure Gradle & AndroidManifest
+        run: |
+          sed -i 's/com.android.application"/com.android.application"\n    id "com.google.gms.google-services"/' android/app/build.gradle || true
+          if ! grep -q "com.google.gms.google-services" android/app/build.gradle; then
+            echo 'apply plugin: "com.google.gms.google-services"' >> android/app/build.gradle
+          fi
+          if ! grep -q "com.google.gms:google-services" android/settings.gradle; then
+            sed -i 's/plugins {/plugins {\n    id "com.google.gms.google-services" version "4.4.2" apply false/' android/settings.gradle || true
+          fi
+          sed -i 's/minSdk = .*/minSdk = 23/' android/app/build.gradle
+          sed -i 's/android:label="[^"]*"/android:label="Hello"/' android/app/src/main/AndroidManifest.xml
+          sed -i 's/<application/<uses-permission android:name="android.permission.INTERNET"\/>\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"\/>\n    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"\/>\n    <application/' android/app/src/main/AndroidManifest.xml
+
+      - name: Build APK
+        run: |
+          flutter pub get
+          flutter build apk --release
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hello-App-APK
+          path: build/app/outputs/flutter-apk/app-release.apk
