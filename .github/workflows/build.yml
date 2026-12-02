@@ -90,12 +90,12 @@ jobs:
                   resized = src_img.resize((px, px), Image.LANCZOS)
                   resized.save(os.path.join(target_dir, 'ic_launcher.png'), 'PNG')
 
-          # 4. Patch app/build.gradle cleanly
+          # 4. Patch app/build.gradle cleanly (minSdk 24 required by flutter_sound)
           if os.path.exists('android/app/build.gradle.kts'):
               with open('android/app/build.gradle.kts') as f:
                   g = f.read()
               g = g.replace('com.aruna.hello_chat', 'com.aruna.hello')
-              g = re.sub(r'minSdk\s*=\s*[^\n]+', 'minSdk = 23', g)
+              g = re.sub(r'minSdk\s*=\s*[^\n]+', 'minSdk = 24', g)
               g = re.sub(r'targetSdk\s*=\s*[^\n]+', 'targetSdk = 34', g)
               g = g.replace('compileOptions {', 'compileOptions {\n        isCoreLibraryDesugaringEnabled = true')
               g += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.4")\n}\n'
@@ -105,9 +105,9 @@ jobs:
               with open('android/app/build.gradle') as f:
                   g = f.read()
               g = g.replace('com.aruna.hello_chat', 'com.aruna.hello')
-              g = re.sub(r'minSdk\s*=\s*[^\n]+', 'minSdk = 23', g)
+              g = re.sub(r'minSdk\s*=\s*[^\n]+', 'minSdk = 24', g)
               g = re.sub(r'targetSdk\s*=\s*[^\n]+', 'targetSdk = 34', g)
-              g = re.sub(r'minSdkVersion\s+[^\n]+', 'minSdkVersion 23', g)
+              g = re.sub(r'minSdkVersion\s+[^\n]+', 'minSdkVersion 24', g)
               g = re.sub(r'targetSdkVersion\s+[^\n]+', 'targetSdkVersion 34', g)
               g = g.replace('compileOptions {', 'compileOptions {\n        coreLibraryDesugaringEnabled true')
               g += '\ndependencies {\n    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.0.4"\n}\n'
