@@ -7,6 +7,10 @@ import 'auth_screens.dart';
 const String kDbUrl =
     'https://hello-chat-app-36ce0-default-rtdb.asia-southeast1.firebasedatabase.app';
 
+const Color kPrimaryBlue = Color(0xFF2196F3);
+const Color kLightBlueBubble = Color(0xFFD6ECFF);
+const Color kLightBrownBg = Color(0xFFEFE4D8);
+
 final FlutterLocalNotificationsPlugin flutterLocalNotificationsPlugin =
     FlutterLocalNotificationsPlugin();
 
@@ -80,8 +84,8 @@ class HelloApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF008069),
-          primary: const Color(0xFF008069),
+          seedColor: kPrimaryBlue,
+          primary: kPrimaryBlue,
         ),
         useMaterial3: true,
       ),
