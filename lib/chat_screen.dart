@@ -89,6 +89,13 @@ class _ChatScreenState extends State<ChatScreen> {
         : (type == 'image' ? 'Photo' : 'PDF: $fileName');
 
     if (widget.myPhone != widget.peerPhone) {
+      // Check if peer already accepted chat
+      final acceptedSnap = await _db
+          .child('recent_chats')
+          .child(widget.peerPhone)
+          .child(widget.myPhone)
+          .get();
+
       await _db
           .child('recent_chats')
           .child(widget.myPhone)
@@ -100,22 +107,42 @@ class _ChatScreenState extends State<ChatScreen> {
         'timestamp': now,
       });
 
-      await _db
-          .child('recent_chats')
-          .child(widget.peerPhone)
-          .child(widget.myPhone)
-          .set({
-        'peerPhone': widget.myPhone,
-        'peerName': widget.myName,
-        'lastMessage': preview,
-        'timestamp': now,
-      });
+      if (acceptedSnap.exists) {
+        await _db
+            .child('recent_chats')
+            .child(widget.peerPhone)
+            .child(widget.myPhone)
+            .set({
+          'peerPhone': widget.myPhone,
+          'peerName': widget.myName,
+          'lastMessage': preview,
+          'timestamp': now,
+        });
 
-      await _db.child('notifications').child(widget.peerPhone).push().set({
-        'senderName': widget.myName,
-        'preview': preview,
-        'timestamp': now,
-      });
+        await _db.child('notifications').child(widget.peerPhone).push().set({
+          'senderName': widget.myName,
+          'preview': preview,
+          'timestamp': now,
+        });
+      } else {
+        // Send as a Chat Request first
+        await _db
+            .child('chat_requests')
+            .child(widget.peerPhone)
+            .child(widget.myPhone)
+            .set({
+          'senderPhone': widget.myPhone,
+          'senderName': widget.myName,
+          'preview': preview,
+          'timestamp': now,
+        });
+
+        await _db.child('notifications').child(widget.peerPhone).push().set({
+          'senderName': 'New Chat Request',
+          'preview': '${widget.myName}: $preview',
+          'timestamp': now,
+        });
+      }
     }
   }
 
