@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_database/firebase_database.dart';
@@ -83,7 +84,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
       if (enabled && ts >= _appStartTime) {
         showMessageNotification(
           data['senderName'] ?? 'Hello',
-          data['preview'] ?? 'නව පණිවිඩයක්',
+          data['preview'] ?? 'New message',
         );
       }
       e.snapshot.ref.remove();
@@ -103,7 +104,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
 
   @override
   Widget build(BuildContext context) {
-    final titles = ['Hello', 'යාළුවෝ සොයන්න', 'Settings'];
+    final titles = ['Hello', 'Friends', 'Settings'];
 
     final pages = [
       ChatsTab(myPhone: widget.myPhone, myName: _currentName),
@@ -117,36 +118,141 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
     ];
 
     return Scaffold(
+      extendBody: true,
       appBar: AppBar(
-        backgroundColor: const Color(0xFF008069),
+        backgroundColor: kPrimaryBlue,
         foregroundColor: Colors.white,
+        elevation: 1,
         title: Text(
           titles[_currentIndex],
           style: const TextStyle(fontWeight: FontWeight.bold),
         ),
       ),
-      body: IndexedStack(index: _currentIndex, children: pages),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _currentIndex,
-        onDestinationSelected: (idx) => setState(() => _currentIndex = idx),
-        indicatorColor: const Color(0xFF008069).withOpacity(0.18),
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.chat_bubble_outline),
-            selectedIcon: Icon(Icons.chat_bubble, color: Color(0xFF008069)),
-            label: 'Chats',
+      body: Padding(
+        padding: const EdgeInsets.only(bottom: 84),
+        child: IndexedStack(index: _currentIndex, children: pages),
+      ),
+      bottomNavigationBar: GlassSlidingNavBar(
+        currentIndex: _currentIndex,
+        onTap: (idx) => setState(() => _currentIndex = idx),
+      ),
+    );
+  }
+}
+
+class GlassSlidingNavBar extends StatelessWidget {
+  final int currentIndex;
+  final ValueChanged<int> onTap;
+
+  const GlassSlidingNavBar({
+    super.key,
+    required this.currentIndex,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final alignments = [
+      Alignment.centerLeft,
+      Alignment.center,
+      Alignment.centerRight,
+    ];
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(32),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+          child: Container(
+            height: 64,
+            padding: const EdgeInsets.all(6),
+            decoration: BoxDecoration(
+              color: Colors.white.withOpacity(0.68),
+              borderRadius: BorderRadius.circular(32),
+              border: Border.all(
+                color: Colors.white.withOpacity(0.85),
+                width: 1.5,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.blue.withOpacity(0.14),
+                  blurRadius: 18,
+                  offset: const Offset(0, 6),
+                ),
+              ],
+            ),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final itemWidth = constraints.maxWidth / 3;
+                return Stack(
+                  children: [
+                    AnimatedAlign(
+                      duration: const Duration(milliseconds: 280),
+                      curve: Curves.easeOutCubic,
+                      alignment: alignments[currentIndex],
+                      child: Container(
+                        width: itemWidth,
+                        height: double.infinity,
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            colors: [
+                              kPrimaryBlue.withOpacity(0.28),
+                              Colors.lightBlueAccent.withOpacity(0.16),
+                            ],
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                          ),
+                          borderRadius: BorderRadius.circular(26),
+                          border: Border.all(
+                            color: Colors.white.withOpacity(0.9),
+                            width: 1.2,
+                          ),
+                        ),
+                      ),
+                    ),
+                    Row(
+                      children: [
+                        _navItem(0, Icons.chat_bubble_rounded, 'Chats'),
+                        _navItem(1, Icons.people_alt_rounded, 'Friends'),
+                        _navItem(2, Icons.settings_rounded, 'Settings'),
+                      ],
+                    ),
+                  ],
+                );
+              },
+            ),
           ),
-          NavigationDestination(
-            icon: Icon(Icons.people_outline),
-            selectedIcon: Icon(Icons.people, color: Color(0xFF008069)),
-            label: 'යාළුවෝ',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.settings_outlined),
-            selectedIcon: Icon(Icons.settings, color: Color(0xFF008069)),
-            label: 'Settings',
-          ),
-        ],
+        ),
+      ),
+    );
+  }
+
+  Widget _navItem(int idx, IconData icon, String label) {
+    final selected = currentIndex == idx;
+    return Expanded(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => onTap(idx),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              icon,
+              size: 22,
+              color: selected ? kPrimaryBlue : Colors.blueGrey[600],
+            ),
+            const SizedBox(height: 2),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: selected ? FontWeight.bold : FontWeight.w500,
+                color: selected ? kPrimaryBlue : Colors.blueGrey[700],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -185,14 +291,14 @@ class ChatsTab extends StatelessWidget {
               return ListTile(
                 leading: const CircleAvatar(
                   radius: 24,
-                  backgroundColor: Color(0xFF128C7E),
+                  backgroundColor: kPrimaryBlue,
                   child: Icon(Icons.bookmark, color: Colors.white),
                 ),
                 title: Text(
-                  '$myName (මටම / Saved)',
+                  '$myName (Saved Messages)',
                   style: const TextStyle(fontWeight: FontWeight.bold),
                 ),
-                subtitle: const Text('පෞද්ගලික සටහන් සහ ගොනු තබාගන්න'),
+                subtitle: const Text('Personal notes, photos & files'),
                 onTap: () {
                   Navigator.push(
                     context,
@@ -201,7 +307,7 @@ class ChatsTab extends StatelessWidget {
                         myPhone: myPhone,
                         myName: myName,
                         peerPhone: myPhone,
-                        peerName: '$myName (Saved)',
+                        peerName: 'Saved Messages',
                       ),
                     ),
                   );
@@ -222,7 +328,7 @@ class ChatsTab extends StatelessWidget {
             return ListTile(
               leading: CircleAvatar(
                 radius: 24,
-                backgroundColor: const Color(0xFF008069),
+                backgroundColor: kPrimaryBlue,
                 child: Text(
                   peerName.isNotEmpty ? peerName[0].toUpperCase() : '?',
                   style: const TextStyle(
@@ -285,7 +391,7 @@ class _FriendsTabState extends State<FriendsTab> {
           child: TextField(
             onChanged: (v) => setState(() => _search = v.toLowerCase()),
             decoration: InputDecoration(
-              hintText: 'යාළුවාගේ නම හෝ Phone අංකය සොයන්න...',
+              hintText: 'Search by name or phone number...',
               prefixIcon: const Icon(Icons.search),
               filled: true,
               fillColor: Colors.grey[200],
@@ -306,7 +412,7 @@ class _FriendsTabState extends State<FriendsTab> {
               }
               final raw = snapshot.data!.snapshot.value;
               if (raw == null) {
-                return const Center(child: Text('තවමත් පරිශීලකයන් නොමැත.'));
+                return const Center(child: Text('No users found yet.'));
               }
               final usersMap = Map.from(raw as Map);
               final users = usersMap.values
@@ -321,7 +427,7 @@ class _FriendsTabState extends State<FriendsTab> {
               }).toList();
 
               if (users.isEmpty) {
-                return const Center(child: Text('වෙනත් පරිශීලකයන් හමු නොවීය.'));
+                return const Center(child: Text('No friends found.'));
               }
 
               return ListView.separated(
@@ -336,35 +442,65 @@ class _FriendsTabState extends State<FriendsTab> {
                   final photoB64 = (u['photoBase64'] ?? '').toString();
 
                   return ListTile(
-                    leading: CircleAvatar(
-                      radius: 24,
-                      backgroundColor: const Color(0xFF008069),
-                      backgroundImage: photoB64.isNotEmpty
-                          ? MemoryImage(base64Decode(photoB64))
-                          : null,
-                      child: photoB64.isEmpty
-                          ? Text(
-                              peerName.isNotEmpty
-                                  ? peerName[0].toUpperCase()
-                                  : '?',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.bold,
-                                fontSize: 18,
-                              ),
-                            )
-                          : null,
+                    leading: Stack(
+                      children: [
+                        CircleAvatar(
+                          radius: 24,
+                          backgroundColor: kPrimaryBlue,
+                          backgroundImage: photoB64.isNotEmpty
+                              ? MemoryImage(base64Decode(photoB64))
+                              : null,
+                          child: photoB64.isEmpty
+                              ? Text(
+                                  peerName.isNotEmpty
+                                      ? peerName[0].toUpperCase()
+                                      : '?',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 18,
+                                  ),
+                                )
+                              : null,
+                        ),
+                        Positioned(
+                          right: 0,
+                          bottom: 0,
+                          child: Container(
+                            width: 14,
+                            height: 14,
+                            decoration: BoxDecoration(
+                              color: isOnline ? Colors.green : Colors.red,
+                              shape: BoxShape.circle,
+                              border: Border.all(color: Colors.white, width: 2),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                     title: Text(peerName,
                         style: const TextStyle(fontWeight: FontWeight.bold)),
-                    subtitle: Text(
-                      isOnline
-                          ? 'Online'
-                          : (hideNum ? 'Hidden Number' : peerPhone),
-                      style: TextStyle(
-                          color: isOnline ? Colors.green[700] : Colors.grey),
+                    subtitle: Row(
+                      children: [
+                        Container(
+                          width: 8,
+                          height: 8,
+                          margin: const EdgeInsets.only(right: 6),
+                          decoration: BoxDecoration(
+                            color: isOnline ? Colors.green : Colors.red,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        Text(
+                          isOnline
+                              ? 'Online'
+                              : (hideNum ? 'Hidden Number' : peerPhone),
+                          style: TextStyle(
+                              color: isOnline ? Colors.green[700] : Colors.grey),
+                        ),
+                      ],
                     ),
-                    trailing: const Icon(Icons.chat, color: Color(0xFF008069)),
+                    trailing: const Icon(Icons.chat, color: kPrimaryBlue),
                     onTap: () {
                       Navigator.push(
                         context,
@@ -433,7 +569,7 @@ class SettingsTab extends StatelessWidget {
                   children: [
                     CircleAvatar(
                       radius: 32,
-                      backgroundColor: const Color(0xFF008069),
+                      backgroundColor: kPrimaryBlue,
                       backgroundImage: photoB64.isNotEmpty
                           ? MemoryImage(base64Decode(photoB64))
                           : null,
@@ -471,8 +607,7 @@ class SettingsTab extends StatelessWidget {
             ),
             const SizedBox(height: 16),
             ListTile(
-              leading:
-                  const Icon(Icons.account_circle, color: Color(0xFF008069)),
+              leading: const Icon(Icons.account_circle, color: kPrimaryBlue),
               title: const Text('Account Settings',
                   style: TextStyle(fontWeight: FontWeight.bold)),
               subtitle: const Text('Profile Photo, Nickname'),
@@ -494,7 +629,7 @@ class SettingsTab extends StatelessWidget {
             ),
             const Divider(),
             ListTile(
-              leading: const Icon(Icons.chat, color: Color(0xFF008069)),
+              leading: const Icon(Icons.chat, color: kPrimaryBlue),
               title: const Text('Chat Settings',
                   style: TextStyle(fontWeight: FontWeight.bold)),
               subtitle: const Text('Block Number, Hide Number, Notification'),
@@ -512,23 +647,22 @@ class SettingsTab extends StatelessWidget {
             ListTile(
               leading: const Icon(Icons.logout, color: Colors.red),
               title: const Text(
-                'ගිණුමෙන් ඉවත් වන්න (Logout)',
+                'Logout',
                 style:
                     TextStyle(color: Colors.red, fontWeight: FontWeight.bold),
               ),
-              subtitle:
-                  const Text('වෙනත් ගිණුමකට මාරු වීමට පමණක් භාවිතා කරන්න'),
+              subtitle: const Text('Sign out from this account'),
               onTap: () {
                 showDialog(
                   context: context,
                   builder: (_) => AlertDialog(
-                    title: const Text('Logout වෙන්නද?'),
+                    title: const Text('Logout?'),
                     content: const Text(
-                        'ඔබ Logout වුවහොත් නැවත Login වීමට Phone අංකය සහ PIN එක ඇතුළත් කිරීමට සිදුවේ.'),
+                        'You will need your phone number and PIN to log back in.'),
                     actions: [
                       TextButton(
                         onPressed: () => Navigator.pop(context),
-                        child: const Text('නැත'),
+                        child: const Text('Cancel'),
                       ),
                       TextButton(
                         onPressed: () {
