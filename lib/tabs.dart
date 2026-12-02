@@ -17,8 +17,7 @@ class ChatsTab extends StatelessWidget {
       FirebaseDatabase.instanceFor(app: Firebase.app(), databaseURL: kDbUrl)
           .ref();
 
-  Future<void> _acceptRequest(
-      BuildContext context, Map req) async {
+  Future<void> _acceptRequest(BuildContext context, Map req) async {
     final peerPhone = req['senderPhone'].toString();
     final peerName = req['senderName'].toString();
     final preview = req['preview'].toString();
@@ -64,6 +63,7 @@ class ChatsTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return StreamBuilder(
       stream: _db.child('chat_requests').child(myPhone).onValue,
       builder: (context, AsyncSnapshot<DatabaseEvent> reqSnap) {
@@ -92,7 +92,7 @@ class ChatsTab extends StatelessWidget {
               children: [
                 if (requests.isNotEmpty) ...[
                   Container(
-                    color: Colors.blue[50],
+                    color: isDark ? Colors.blueGrey[900] : Colors.blue[50],
                     padding: const EdgeInsets.symmetric(
                         horizontal: 16, vertical: 8),
                     child: Text(
@@ -205,7 +205,7 @@ class ChatsTab extends StatelessWidget {
                             maxLines: 1, overflow: TextOverflow.ellipsis),
                         trailing: Text(timeStr,
                             style: TextStyle(
-                                fontSize: 12, color: Colors.grey[600])),
+                                fontSize: 12, color: Colors.grey[500])),
                         onTap: () {
                           Navigator.push(
                             context,
@@ -252,6 +252,7 @@ class _FriendsTabState extends State<FriendsTab> {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Column(
       children: [
         Padding(
@@ -262,7 +263,7 @@ class _FriendsTabState extends State<FriendsTab> {
               hintText: 'Search by name or phone number...',
               prefixIcon: const Icon(Icons.search),
               filled: true,
-              fillColor: Colors.grey[200],
+              fillColor: isDark ? Colors.grey[850] : Colors.grey[200],
               border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(25),
                 borderSide: BorderSide.none,
@@ -364,7 +365,7 @@ class _FriendsTabState extends State<FriendsTab> {
                               ? 'Online'
                               : (hideNum ? 'Hidden Number' : peerPhone),
                           style: TextStyle(
-                              color: isOnline ? Colors.green[700] : Colors.grey),
+                              color: isOnline ? Colors.green : Colors.grey),
                         ),
                       ],
                     ),
@@ -465,7 +466,7 @@ class SettingsTab extends StatelessWidget {
                           const SizedBox(height: 4),
                           Text(myPhone,
                               style: TextStyle(
-                                  fontSize: 15, color: Colors.grey[700])),
+                                  fontSize: 15, color: Colors.grey[500])),
                         ],
                       ),
                     ),
@@ -516,7 +517,7 @@ class SettingsTab extends StatelessWidget {
               leading: const Icon(Icons.info_outline, color: kPrimaryBlue),
               title: const Text('About',
                   style: TextStyle(fontWeight: FontWeight.bold)),
-              subtitle: const Text('Hello Group • Version 1.2.0'),
+              subtitle: const Text('Hello Group • Version 1.3.0'),
               trailing: const Icon(Icons.chevron_right),
               onTap: () {
                 showDialog(
@@ -533,7 +534,7 @@ class SettingsTab extends StatelessWidget {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('Version: 1.2.0',
+                        Text('Version: 1.3.0',
                             style: TextStyle(fontWeight: FontWeight.bold)),
                         SizedBox(height: 8),
                         Text('Organization: Hello Group'),
