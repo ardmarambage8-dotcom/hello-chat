@@ -22,38 +22,75 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Setup Android Project
+      - name: Setup Android & Firebase Options
         run: |
           flutter create . --org com.aruna --project-name hello_chat
-          mkdir -p android/app
+          mkdir -p android/app lib
           cp google-services.json android/app/google-services.json
 
-      - name: Configure Gradle & AndroidManifest
-        run: |
-          sed -i 's/mavenCentral()/maven { url "https:\/\/maven-central.storage-download.googleapis.com\/maven2\/" }\n        mavenCentral()/g' android/build.gradle android/settings.gradle || true
-          sed -i 's/com.aruna.hello_chat/com.aruna.hello/g' android/app/build.gradle
-          sed -i 's/minSdk = .*/minSdk = 23/' android/app/build.gradle
-          sed -i 's/compileOptions {/compileOptions {\n        coreLibraryDesugaringEnabled true/' android/app/build.gradle
-          
-          # Add Google Services plugin cleanly
-          if ! grep -q "com.google.gms.google-services" android/settings.gradle; then
-            sed -i 's/id "com.android.application"/id "com.android.application" version "8.1.0" apply false\n    id "com.google.gms.google-services" version "4.4.2" apply false\n    \/\/ replaced/' android/settings.gradle
-            sed -i '/\/\/ replaced/d' android/settings.gradle
-          fi
-          
-          if ! grep -q "com.google.gms.google-services" android/app/build.gradle; then
-            sed -i 's/id "dev.flutter.flutter-gradle-plugin"/id "dev.flutter.flutter-gradle-plugin"\n    id "com.google.gms.google-services"/' android/app/build.gradle
-          fi
+          python3 - << 'EOF'
+          import json, os, re
 
-          cat << 'EOF' >> android/app/build.gradle
+          # 1. Generate lib/firebase_options.dart directly from google-services.json
+          with open('google-services.json') as f:
+              gs = json.load(f)
 
-          dependencies {
-              coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.0.4'
-          }
+          proj = gs['project_info']
+          client = gs['client'][0]
+          app_id = client['client_info']['mobilesdk_app_id']
+          api_key = client['api_key'][0]['current_key']
+          sender_id = proj['project_number']
+          project_id = proj['project_id']
+          db_url = proj.get('firebase_url', 'https://hello-chat-app-36ce0-default-rtdb.asia-southeast1.firebasedatabase.app')
+
+          dart_code = f"""import 'package:firebase_core/firebase_core.dart';
+
+          class DefaultFirebaseOptions {{
+            static const FirebaseOptions android = FirebaseOptions(
+              apiKey: '{api_key}',
+              appId: '{app_id}',
+              messagingSenderId: '{sender_id}',
+              projectId: '{project_id}',
+              databaseURL: '{db_url}',
+            );
+          }}
+          """
+          with open('lib/firebase_options.dart', 'w') as f:
+              f.write(dart_code)
+
+          # 2. Patch Android Gradle (supports both .kts and .gradle)
+          if os.path.exists('android/app/build.gradle.kts'):
+              with open('android/app/build.gradle.kts') as f:
+                  g = f.read()
+              g = g.replace('com.aruna.hello_chat', 'com.aruna.hello')
+              g = re.sub(r'minSdk\s*=\s*[^\n]+', 'minSdk = 23', g)
+              g = g.replace('compileOptions {', 'compileOptions {\n        isCoreLibraryDesugaringEnabled = true')
+              g += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.4")\n}\n'
+              with open('android/app/build.gradle.kts', 'w') as f:
+                  f.write(g)
+          elif os.path.exists('android/app/build.gradle'):
+              with open('android/app/build.gradle') as f:
+                  g = f.read()
+              g = g.replace('com.aruna.hello_chat', 'com.aruna.hello')
+              g = re.sub(r'minSdk\s*=\s*[^\n]+', 'minSdk = 23', g)
+              g = g.replace('compileOptions {', 'compileOptions {\n        coreLibraryDesugaringEnabled true')
+              g += '\ndependencies {\n    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.0.4"\n}\n'
+              with open('android/app/build.gradle', 'w') as f:
+                  f.write(g)
+
+          # 3. Patch AndroidManifest.xml
+          manifest_path = 'android/app/src/main/AndroidManifest.xml'
+          with open(manifest_path) as f:
+              m = f.read()
+          m = re.sub(r'android:label="[^"]*"', 'android:label="Hello"', m)
+          perms = '''<uses-permission android:name="android.permission.INTERNET"/>
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+              <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"/>
+              <application'''
+          m = m.replace('<application', perms, 1)
+          with open(manifest_path, 'w') as f:
+              f.write(m)
           EOF
-
-          sed -i 's/android:label="[^"]*"/android:label="Hello"/' android/app/src/main/AndroidManifest.xml
-          sed -i 's/<application/<uses-permission android:name="android.permission.INTERNET"\/>\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"\/>\n    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"\/>\n    <application/' android/app/src/main/AndroidManifest.xml
 
       - name: Build APK
         run: |
