@@ -28,7 +28,6 @@ jobs:
           mkdir -p android/app lib
           cp google-services.json android/app/google-services.json
 
-          # Create consistent release keystore so future updates install without uninstalling
           keytool -genkey -v -keystore android/app/hello.jks \
             -storepass hello1234 -keypass hello1234 \
             -alias hello_key -keyalg RSA -keysize 2048 -validity 10000 \
@@ -66,7 +65,7 @@ jobs:
           if os.path.exists(old_dir):
               shutil.rmtree(old_dir)
 
-          # 3. Copy logo.png to Android mipmap folders if present
+          # 3. Copy logo.png to Android mipmap folders
           if os.path.exists('logo.png'):
               res_base = 'android/app/src/main/res'
               for folder in ['mipmap-mdpi', 'mipmap-hdpi', 'mipmap-xhdpi', 'mipmap-xxhdpi', 'mipmap-xxxhdpi']:
@@ -74,7 +73,7 @@ jobs:
                   os.makedirs(target_dir, exist_ok=True)
                   shutil.copy('logo.png', os.path.join(target_dir, 'ic_launcher.png'))
 
-          # 4. Patch Gradle with Release Signing & Desugaring
+          # 4. Patch Gradle cleanly (supports .kts and .gradle)
           if os.path.exists('android/app/build.gradle.kts'):
               with open('android/app/build.gradle.kts') as f:
                   g = f.read()
@@ -92,7 +91,9 @@ jobs:
               }
               '''
               g = g.replace('buildTypes {', signing_block + '\n    buildTypes {')
-              g = g.replace('signingConfig = signingConfigs.getByName("debug")', 'signingConfig = signingConfigs.getByName("release")')
+              g = re.sub(r'signingConfig\s*=\s*signingConfigs\.getByName\("debug"\)', 'signingConfig = signingConfigs.getByName("release")', g)
+              if 'getByName("release")' not in g:
+                  g = g.replace('release {', 'release {\n            signingConfig = signingConfigs.getByName("release")')
               g += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.4")\n}\n'
               with open('android/app/build.gradle.kts', 'w') as f:
                   f.write(g)
@@ -112,10 +113,10 @@ jobs:
               f.write(m)
           EOF
 
-      - name: Build APK
+      - name: Build Universal APK
         run: |
           flutter pub get
-          flutter build apk --release --no-shrink
+          flutter build apk --release --no-shrink --target-platform android-arm,android-arm64
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
