@@ -500,9 +500,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
   }
 }
 
-// ==========================================
-// 1. CHATS TAB (සක්‍රිය කතාබහ ලැයිස්තුව)
-// ==========================================
 class ChatsTab extends StatelessWidget {
   final String myPhone;
   final String myName;
@@ -518,21 +515,20 @@ class ChatsTab extends StatelessWidget {
     return StreamBuilder<DatabaseEvent>(
       stream: _db.child('recent_chats').child(myPhone).onValue,
       builder: (context, snapshot) {
-        final List> chatList = [];
+        final List> items = [];
 
         if (snapshot.hasData && snapshot.data!.snapshot.value != null) {
           final raw =
               Map<String, dynamic>.from(snapshot.data!.snapshot.value as Map);
           for (final entry in raw.values) {
-            chatList.add(Map<String, dynamic>.from(entry as Map));
+            items.add(Map<String, dynamic>.from(entry as Map));
           }
-          chatList.sort((a, b) =>
+          items.sort((a, b) =>
               (b['timestamp'] ?? 0).compareTo(a['timestamp'] ?? 0));
         }
 
         return ListView(
           children: [
-            // Saved Messages (Self Chat for Notes & Testing)
             ListTile(
               leading: const CircleAvatar(
                 radius: 24,
@@ -559,7 +555,7 @@ class ChatsTab extends StatelessWidget {
               },
             ),
             const Divider(height: 1),
-            if (chatList.isEmpty)
+            if (items.isEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 60, left: 24, right: 24),
                 child: Column(
@@ -576,7 +572,7 @@ class ChatsTab extends StatelessWidget {
                 ),
               )
             else
-              ...chatList.map((c) {
+              ...items.map((c) {
                 final peerPhone = (c['peerPhone'] ?? '').toString();
                 final peerName = (c['peerName'] ?? peerPhone).toString();
                 final lastMsg = (c['lastMessage'] ?? '').toString();
@@ -639,9 +635,6 @@ class ChatsTab extends StatelessWidget {
   }
 }
 
-// ==========================================
-// 2. FRIENDS TAB (යාළුවෝ සොයන තිරය)
-// ==========================================
 class FriendsTab extends StatefulWidget {
   final String myPhone;
   final String myName;
@@ -785,9 +778,6 @@ class _FriendsTabState extends State<FriendsTab> {
   }
 }
 
-// ==========================================
-// 3. SETTINGS TAB (සැකසුම් තිරය)
-// ==========================================
 class SettingsTab extends StatelessWidget {
   final String myPhone;
   final String myName;
@@ -893,9 +883,6 @@ class SettingsTab extends StatelessWidget {
   }
 }
 
-// ==========================================
-// CHAT SCREEN (1-to-1 පෞද්ගලික කතාබහ)
-// ==========================================
 class ChatScreen extends StatefulWidget {
   final String myPhone;
   final String myName;
@@ -952,7 +939,6 @@ class _ChatScreenState extends State<ChatScreen> {
         ? (text ?? '')
         : (type == 'image' ? '📷 Photo එකක් එවා ඇත' : '📄 PDF: $fileName');
 
-    // Update Recent Chats list for both users (if not self-chat)
     if (widget.myPhone != widget.peerPhone) {
       await _db
           .child('recent_chats')
