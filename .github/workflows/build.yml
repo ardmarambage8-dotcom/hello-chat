@@ -56,14 +56,14 @@ jobs:
           with open('lib/firebase_options.dart', 'w') as f:
               f.write(dart_code)
 
-          # 2. Fix MainActivity.kt
-          old_dir = 'android/app/src/main/kotlin/com/aruna/hello_chat'
-          new_dir = 'android/app/src/main/kotlin/com/aruna/hello'
-          os.makedirs(new_dir, exist_ok=True)
-          with open(os.path.join(new_dir, 'MainActivity.kt'), 'w') as f:
-              f.write('package com.aruna.hello\n\nimport io.flutter.embedding.android.FlutterActivity\n\nclass MainActivity: FlutterActivity()\n')
-          if os.path.exists(old_dir):
-              shutil.rmtree(old_dir)
+          # 2. Create MainActivity.kt in BOTH paths so ClassNotFoundException never happens
+          for pkg, folder in [
+              ('com.aruna.hello', 'android/app/src/main/kotlin/com/aruna/hello'),
+              ('com.aruna.hello_chat', 'android/app/src/main/kotlin/com/aruna/hello_chat'),
+          ]:
+              os.makedirs(folder, exist_ok=True)
+              with open(os.path.join(folder, 'MainActivity.kt'), 'w') as f:
+                  f.write(f'package {pkg}\n\nimport io.flutter.embedding.android.FlutterActivity\n\nclass MainActivity: FlutterActivity()\n')
 
           # 3. Copy logo.png to Android mipmap folders
           if os.path.exists('logo.png'):
@@ -73,7 +73,7 @@ jobs:
                   os.makedirs(target_dir, exist_ok=True)
                   shutil.copy('logo.png', os.path.join(target_dir, 'ic_launcher.png'))
 
-          # 4. Patch Gradle cleanly (supports .kts and .gradle)
+          # 4. Patch Gradle (supports both .kts and .gradle)
           if os.path.exists('android/app/build.gradle.kts'):
               with open('android/app/build.gradle.kts') as f:
                   g = f.read()
@@ -97,11 +97,34 @@ jobs:
               g += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.4")\n}\n'
               with open('android/app/build.gradle.kts', 'w') as f:
                   f.write(g)
+          elif os.path.exists('android/app/build.gradle'):
+              with open('android/app/build.gradle') as f:
+                  g = f.read()
+              g = g.replace('com.aruna.hello_chat', 'com.aruna.hello')
+              g = re.sub(r'minSdkVersion\s+[^\n]+', 'minSdkVersion 23', g)
+              g = re.sub(r'minSdk\s+[^\n]+', 'minSdk 23', g)
+              g = g.replace('compileOptions {', 'compileOptions {\n        coreLibraryDesugaringEnabled true')
+              signing_block = '''
+              signingConfigs {
+                  release {
+                      storeFile file("hello.jks")
+                      storePassword "hello1234"
+                      keyAlias "hello_key"
+                      keyPassword "hello1234"
+                  }
+              }
+              '''
+              g = g.replace('buildTypes {', signing_block + '\n    buildTypes {')
+              g = g.replace('signingConfig signingConfigs.debug', 'signingConfig signingConfigs.release')
+              g += '\ndependencies {\n    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.0.4"\n}\n'
+              with open('android/app/build.gradle', 'w') as f:
+                  f.write(g)
 
           # 5. Patch AndroidManifest.xml
           manifest_path = 'android/app/src/main/AndroidManifest.xml'
           with open(manifest_path) as f:
               m = f.read()
+          m = m.replace('com.aruna.hello_chat', 'com.aruna.hello')
           m = re.sub(r'android:label="[^"]*"', 'android:label="Hello"', m)
           perms = '''<uses-permission android:name="android.permission.INTERNET"/>
               <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
