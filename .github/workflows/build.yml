@@ -56,7 +56,7 @@ jobs:
           with open('lib/firebase_options.dart', 'w') as f:
               f.write(dart_code)
 
-          # 2. Create MainActivity.kt in BOTH paths so ClassNotFoundException never happens
+          # 2. Create MainActivity.kt in BOTH paths
           for pkg, folder in [
               ('com.aruna.hello', 'android/app/src/main/kotlin/com/aruna/hello'),
               ('com.aruna.hello_chat', 'android/app/src/main/kotlin/com/aruna/hello_chat'),
@@ -65,20 +65,24 @@ jobs:
               with open(os.path.join(folder, 'MainActivity.kt'), 'w') as f:
                   f.write(f'package {pkg}\n\nimport io.flutter.embedding.android.FlutterActivity\n\nclass MainActivity: FlutterActivity()\n')
 
-          # 3. Copy logo.png to Android mipmap folders
+          # 3. Apply logo.png & remove adaptive icon XML override so logo.png shows on Android 8+
           if os.path.exists('logo.png'):
               res_base = 'android/app/src/main/res'
+              anydpi = os.path.join(res_base, 'mipmap-anydpi-v26')
+              if os.path.exists(anydpi):
+                  shutil.rmtree(anydpi)
               for folder in ['mipmap-mdpi', 'mipmap-hdpi', 'mipmap-xhdpi', 'mipmap-xxhdpi', 'mipmap-xxxhdpi']:
                   target_dir = os.path.join(res_base, folder)
                   os.makedirs(target_dir, exist_ok=True)
                   shutil.copy('logo.png', os.path.join(target_dir, 'ic_launcher.png'))
 
-          # 4. Patch Gradle (supports both .kts and .gradle)
+          # 4. Patch Gradle (targetSdk = 34 & consistent signing)
           if os.path.exists('android/app/build.gradle.kts'):
               with open('android/app/build.gradle.kts') as f:
                   g = f.read()
               g = g.replace('com.aruna.hello_chat', 'com.aruna.hello')
               g = re.sub(r'minSdk\s*=\s*[^\n]+', 'minSdk = 23', g)
+              g = re.sub(r'targetSdk\s*=\s*[^\n]+', 'targetSdk = 34', g)
               g = g.replace('compileOptions {', 'compileOptions {\n        isCoreLibraryDesugaringEnabled = true')
               signing_block = '''
               signingConfigs {
@@ -102,7 +106,7 @@ jobs:
                   g = f.read()
               g = g.replace('com.aruna.hello_chat', 'com.aruna.hello')
               g = re.sub(r'minSdkVersion\s+[^\n]+', 'minSdkVersion 23', g)
-              g = re.sub(r'minSdk\s+[^\n]+', 'minSdk 23', g)
+              g = re.sub(r'targetSdkVersion\s+[^\n]+', 'targetSdkVersion 34', g)
               g = g.replace('compileOptions {', 'compileOptions {\n        coreLibraryDesugaringEnabled true')
               signing_block = '''
               signingConfigs {
