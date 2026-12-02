@@ -26,22 +26,16 @@ jobs:
         run: |
           pip install pillow --quiet
           flutter create . --org com.aruna --project-name hello_chat
-          mkdir -p android/app lib
+          mkdir -p android/app lib ~/.android
           cp google-services.json android/app/google-services.json
 
-          # Create a deterministic keystore using fixed seed/dates so signature NEVER changes across builds
-          keytool -genkeypair -v -keystore android/app/hello.jks \
-            -storepass hello1234 -keypass hello1234 \
-            -alias hello_key -keyalg RSA -keysize 2048 -validity 36500 \
+          # Create fixed deterministic debug.keystore directly with standard Android debug credentials
+          rm -f ~/.android/debug.keystore
+          keytool -genkeypair -v -keystore ~/.android/debug.keystore \
+            -storepass android -keypass android \
+            -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 36500 \
             -startdate "2025/01/01 00:00:00" \
             -dname "CN=Ruwandipa, OU=HelloGroup, O=Hello, L=SriLanka, S=NC, C=LK"
-
-          # Overwrite Android default debug.keystore with our fixed keystore so even debug-signed builds match!
-          mkdir -p ~/.android
-          cp android/app/hello.jks ~/.android/debug.keystore
-          keytool -storepasswd -new android -keystore ~/.android/debug.keystore -storepass hello1234
-          keytool -keypasswd -alias hello_key -keypass hello1234 -new android -keystore ~/.android/debug.keystore -storepass android
-          keytool -changealias -alias hello_key -destalias androiddebugkey -keystore ~/.android/debug.keystore -storepass android
 
           python3 - << 'EOF'
           import json, os, re, shutil
