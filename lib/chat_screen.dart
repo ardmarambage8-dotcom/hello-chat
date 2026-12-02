@@ -49,6 +49,27 @@ class _ChatScreenState extends State<ChatScreen> {
     String? fileBase64,
     String? fileName,
   }) async {
+    if (widget.myPhone != widget.peerPhone) {
+      final blockedByPeer = await _db
+          .child('blocked')
+          .child(widget.peerPhone)
+          .child(widget.myPhone)
+          .get();
+      if (blockedByPeer.exists) {
+        _snack('You are blocked by this user.');
+        return;
+      }
+      final blockedByMe = await _db
+          .child('blocked')
+          .child(widget.myPhone)
+          .child(widget.peerPhone)
+          .get();
+      if (blockedByMe.exists) {
+        _snack('You blocked this number. Unblock in Chat Settings.');
+        return;
+      }
+    }
+
     final now = DateTime.now().millisecondsSinceEpoch;
     final msgRef = _db.child('chats').child(_chatId).push();
 
@@ -65,7 +86,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
     final preview = type == 'text'
         ? (text ?? '')
-        : (type == 'image' ? '📷 Photo එකක් එවා ඇත' : '📄 PDF: $fileName');
+        : (type == 'image' ? 'Photo' : 'PDF: $fileName');
 
     if (widget.myPhone != widget.peerPhone) {
       await _db
@@ -118,7 +139,7 @@ class _ChatScreenState extends State<ChatScreen> {
     try {
       final bytes = await image.readAsBytes();
       if (bytes.length > 2500000) {
-        _snack('Photo එක ඉතා විශාලයි (2.5MB ට අඩු එකක් තෝරන්න).');
+        _snack('Photo is too large (must be under 2.5MB).');
       } else {
         final b64 = base64Encode(bytes);
         await _sendMessage(
@@ -128,7 +149,7 @@ class _ChatScreenState extends State<ChatScreen> {
         );
       }
     } catch (e) {
-      _snack('Photo යැවීමේ දෝෂයකි: $e');
+      _snack('Failed to send photo: $e');
     }
     if (mounted) setState(() => _uploading = false);
   }
@@ -145,7 +166,7 @@ class _ChatScreenState extends State<ChatScreen> {
       final file = File(result.files.single.path!);
       final bytes = await file.readAsBytes();
       if (bytes.length > 3500000) {
-        _snack('PDF ගොනුව 3.5MB ට වඩා කුඩා විය යුතුය.');
+        _snack('PDF must be smaller than 3.5MB.');
       } else {
         final b64 = base64Encode(bytes);
         await _sendMessage(
@@ -155,7 +176,7 @@ class _ChatScreenState extends State<ChatScreen> {
         );
       }
     } catch (e) {
-      _snack('PDF යැවීමේ දෝෂයකි: $e');
+      _snack('Failed to send PDF: $e');
     }
     if (mounted) setState(() => _uploading = false);
   }
@@ -168,7 +189,7 @@ class _ChatScreenState extends State<ChatScreen> {
       await file.writeAsBytes(bytes);
       await OpenFilex.open(file.path);
     } catch (e) {
-      _snack('PDF විවෘත කළ නොහැක: $e');
+      _snack('Cannot open PDF: $e');
     }
   }
 
@@ -190,6 +211,29 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
+  void _confirmDeleteMessage(String msgId) {
+    showDialog(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('Delete Message?'),
+        content: const Text('Do you want to delete this message?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () {
+              _db.child('chats').child(_chatId).child(msgId).remove();
+              Navigator.pop(context);
+            },
+            child: const Text('Delete', style: TextStyle(color: Colors.red)),
+          ),
+        ],
+      ),
+    );
+  }
+
   void _snack(String msg) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
@@ -197,28 +241,52 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFECE5DD),
+      backgroundColor: kLightBrownBg,
       appBar: AppBar(
-        backgroundColor: const Color(0xFF008069),
+        backgroundColor: kPrimaryBlue,
         foregroundColor: Colors.white,
-        title: StreamBuilder<DatabaseEvent>(
+        title: StreamBuilder(
           stream: _db.child('users').child(widget.peerPhone).onValue,
-          builder: (context, snap) {
+          builder: (context, AsyncSnapshot<DatabaseEvent> snap) {
             bool online = false;
+            bool hideNum = false;
+            String liveName = widget.peerName;
             if (snap.hasData && snap.data!.snapshot.value != null) {
-              final d =
-                  Map<String, dynamic>.from(snap.data!.snapshot.value as Map);
+              final d = Map.from(snap.data!.snapshot.value as Map);
               online = d['online'] == true;
+              hideNum = d['hideNumber'] == true;
+              if (widget.myPhone != widget.peerPhone && d['name'] != null) {
+                liveName = d['name'].toString();
+              }
             }
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(widget.peerName, style: const TextStyle(fontSize: 18)),
-                Text(
-                  widget.myPhone == widget.peerPhone
-                      ? 'Saved Messages'
-                      : (online ? 'Online' : widget.peerPhone),
-                  style: const TextStyle(fontSize: 12, color: Colors.white70),
+                Text(liveName, style: const TextStyle(fontSize: 18)),
+                Row(
+                  children: [
+                    if (widget.myPhone != widget.peerPhone)
+                      Container(
+                        width: 8,
+                        height: 8,
+                        margin: const EdgeInsets.only(right: 5),
+                        decoration: BoxDecoration(
+                          color: online ? Colors.greenAccent : Colors.redAccent,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                    Text(
+                      widget.myPhone == widget.peerPhone
+                          ? 'Saved Messages'
+                          : (online
+                              ? 'Online'
+                              : (hideNum
+                                  ? 'Hidden Number'
+                                  : 'Offline - ${widget.peerPhone}')),
+                      style:
+                          const TextStyle(fontSize: 12, color: Colors.white70),
+                    ),
+                  ],
                 ),
               ],
             );
@@ -229,25 +297,25 @@ class _ChatScreenState extends State<ChatScreen> {
         children: [
           if (_uploading) const LinearProgressIndicator(),
           Expanded(
-            child: StreamBuilder<DatabaseEvent>(
+            child: StreamBuilder(
               stream: _db
                   .child('chats')
                   .child(_chatId)
                   .orderByChild('timestamp')
                   .onValue,
-              builder: (context, snapshot) {
+              builder: (context, AsyncSnapshot<DatabaseEvent> snapshot) {
                 if (!snapshot.hasData) {
                   return const Center(child: CircularProgressIndicator());
                 }
                 final raw = snapshot.data!.snapshot.value;
                 if (raw == null) {
                   return const Center(
-                    child: Text('පළමු පණිවිඩය යවා කතාබහ අරඹන්න! 👋'),
+                    child: Text('Send a message to start chatting!'),
                   );
                 }
-                final map = Map<String, dynamic>.from(raw as Map);
+                final map = Map.from(raw as Map);
                 final messages = map.values
-                    .map((e) => Map<String, dynamic>.from(e as Map))
+                    .map((e) => Map.from(e as Map))
                     .toList()
                   ..sort((a, b) =>
                       (a['timestamp'] ?? 0).compareTo(b['timestamp'] ?? 0));
@@ -274,35 +342,8 @@ class _ChatScreenState extends State<ChatScreen> {
                       alignment:
                           isMe ? Alignment.centerRight : Alignment.centerLeft,
                       child: GestureDetector(
-                        onLongPress: isMe
-                            ? () {
-                                showDialog(
-                                  context: context,
-                                  builder: (_) => AlertDialog(
-                                    title: const Text('පණිවිඩය මකන්නද?'),
-                                    actions: [
-                                      TextButton(
-                                        onPressed: () => Navigator.pop(context),
-                                        child: const Text('නැත'),
-                                      ),
-                                      TextButton(
-                                        onPressed: () {
-                                          _db
-                                              .child('chats')
-                                              .child(_chatId)
-                                              .child(m['id'])
-                                              .remove();
-                                          Navigator.pop(context);
-                                        },
-                                        child: const Text('මකන්න',
-                                            style:
-                                                TextStyle(color: Colors.red)),
-                                      ),
-                                    ],
-                                  ),
-                                );
-                              }
-                            : null,
+                        onLongPress: () =>
+                            _confirmDeleteMessage(m['id'].toString()),
                         child: Container(
                           margin: const EdgeInsets.symmetric(vertical: 4),
                           padding: const EdgeInsets.all(10),
@@ -310,9 +351,8 @@ class _ChatScreenState extends State<ChatScreen> {
                             maxWidth: MediaQuery.of(context).size.width * 0.75,
                           ),
                           decoration: BoxDecoration(
-                            color:
-                                isMe ? const Color(0xFFDCF8C6) : Colors.white,
-                            borderRadius: BorderRadius.circular(12),
+                            color: isMe ? kLightBlueBubble : Colors.white,
+                            borderRadius: BorderRadius.circular(14),
                             boxShadow: const [
                               BoxShadow(
                                 color: Colors.black12,
@@ -386,17 +426,17 @@ class _ChatScreenState extends State<ChatScreen> {
           ),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-            color: Colors.white,
+            color: const Color(0xFFF7F2EC),
             child: Row(
               children: [
                 IconButton(
-                  icon: const Icon(Icons.photo, color: Color(0xFF008069)),
-                  tooltip: 'Photo යවන්න',
+                  icon: const Icon(Icons.photo, color: kPrimaryBlue),
+                  tooltip: 'Send Photo',
                   onPressed: _uploading ? null : _pickAndSendPhoto,
                 ),
                 IconButton(
                   icon: const Icon(Icons.picture_as_pdf, color: Colors.red),
-                  tooltip: 'PDF යවන්න',
+                  tooltip: 'Send PDF',
                   onPressed: _uploading ? null : _pickAndSendPdf,
                 ),
                 Expanded(
@@ -405,9 +445,9 @@ class _ChatScreenState extends State<ChatScreen> {
                     textInputAction: TextInputAction.send,
                     onSubmitted: (_) => _sendText(),
                     decoration: InputDecoration(
-                      hintText: 'පණිවිඩයක් ලියන්න...',
+                      hintText: 'Type a message...',
                       filled: true,
-                      fillColor: Colors.grey[100],
+                      fillColor: Colors.white,
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(24),
                         borderSide: BorderSide.none,
@@ -419,7 +459,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 ),
                 const SizedBox(width: 6),
                 CircleAvatar(
-                  backgroundColor: const Color(0xFF008069),
+                  backgroundColor: kPrimaryBlue,
                   child: IconButton(
                     icon: const Icon(Icons.send, color: Colors.white),
                     onPressed: _sendText,
