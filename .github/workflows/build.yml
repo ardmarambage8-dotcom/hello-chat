@@ -24,6 +24,7 @@ jobs:
 
       - name: Setup Android, Logo & Signing
         run: |
+          pip install pillow --quiet
           flutter create . --org com.aruna --project-name hello_chat
           mkdir -p android/app lib
           cp google-services.json android/app/google-services.json
@@ -35,6 +36,7 @@ jobs:
 
           python3 - << 'EOF'
           import json, os, re, shutil
+          from PIL import Image
 
           # 1. Generate firebase_options.dart
           with open('google-services.json') as f:
@@ -65,16 +67,25 @@ jobs:
               with open(os.path.join(folder, 'MainActivity.kt'), 'w') as f:
                   f.write(f'package {pkg}\n\nimport io.flutter.embedding.android.FlutterActivity\n\nclass MainActivity: FlutterActivity()\n')
 
-          # 3. Apply logo.png & remove adaptive icon XML override
+          # 3. Convert logo.png to true PNG format & resize for all Android densities
           if os.path.exists('logo.png'):
               res_base = 'android/app/src/main/res'
               anydpi = os.path.join(res_base, 'mipmap-anydpi-v26')
               if os.path.exists(anydpi):
                   shutil.rmtree(anydpi)
-              for folder in ['mipmap-mdpi', 'mipmap-hdpi', 'mipmap-xhdpi', 'mipmap-xxhdpi', 'mipmap-xxxhdpi']:
+              sizes = {
+                  'mipmap-mdpi': 48,
+                  'mipmap-hdpi': 72,
+                  'mipmap-xhdpi': 96,
+                  'mipmap-xxhdpi': 144,
+                  'mipmap-xxxhdpi': 192,
+              }
+              src_img = Image.open('logo.png').convert('RGBA')
+              for folder, px in sizes.items():
                   target_dir = os.path.join(res_base, folder)
                   os.makedirs(target_dir, exist_ok=True)
-                  shutil.copy('logo.png', os.path.join(target_dir, 'ic_launcher.png'))
+                  resized = src_img.resize((px, px), Image.LANCZOS)
+                  resized.save(os.path.join(target_dir, 'ic_launcher.png'), 'PNG')
 
           # 4. Patch Gradle cleanly (supports .kts and Groovy .gradle)
           if os.path.exists('android/app/build.gradle.kts'):
