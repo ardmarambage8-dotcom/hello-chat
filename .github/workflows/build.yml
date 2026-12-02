@@ -90,7 +90,27 @@ jobs:
                   resized = src_img.resize((px, px), Image.LANCZOS)
                   resized.save(os.path.join(target_dir, 'ic_launcher.png'), 'PNG')
 
-          # 4. Patch Gradle cleanly
+          # 4. Patch root build.gradle to enforce compileSdk 34 on all plugins (fixes record_android)
+          if os.path.exists('android/build.gradle'):
+              with open('android/build.gradle') as f:
+                  rg = f.read()
+              rg += '''
+          subprojects {
+              afterEvaluate { project ->
+                  if (project.hasProperty('android')) {
+                      project.android {
+                          if (compileSdkVersion == null) {
+                              compileSdkVersion 34
+                          }
+                      }
+                  }
+              }
+          }
+          '''
+              with open('android/build.gradle', 'w') as f:
+                  f.write(rg)
+
+          # 5. Patch app/build.gradle cleanly
           if os.path.exists('android/app/build.gradle.kts'):
               with open('android/app/build.gradle.kts') as f:
                   g = f.read()
@@ -114,7 +134,7 @@ jobs:
               with open('android/app/build.gradle', 'w') as f:
                   f.write(g)
 
-          # 5. Patch AndroidManifest.xml (includes RECORD_AUDIO for Voice Messages)
+          # 6. Patch AndroidManifest.xml (includes RECORD_AUDIO for Voice Messages)
           manifest_path = 'android/app/src/main/AndroidManifest.xml'
           with open(manifest_path) as f:
               m = f.read()
