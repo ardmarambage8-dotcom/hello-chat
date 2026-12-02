@@ -10,7 +10,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:intl/intl.dart';
-import 'package:record/record.dart';
+import 'package:flutter_sound/flutter_sound.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'main.dart';
 
@@ -35,9 +35,10 @@ class ChatScreen extends StatefulWidget {
 class _ChatScreenState extends State<ChatScreen> {
   final _msgCtrl = TextEditingController();
   final _scrollCtrl = ScrollController();
-  final AudioRecorder _audioRecorder = AudioRecorder();
+  final FlutterSoundRecorder _recorder = FlutterSoundRecorder();
   final AudioPlayer _audioPlayer = AudioPlayer();
 
+  bool _recorderReady = false;
   bool _uploading = false;
   bool _hasText = false;
   bool _isRecording = false;
@@ -57,6 +58,7 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   void initState() {
     super.initState();
+    _initRecorder();
     _msgCtrl.addListener(() {
       final has = _msgCtrl.text.trim().isNotEmpty;
       if (has != _hasText) {
@@ -68,10 +70,21 @@ class _ChatScreenState extends State<ChatScreen> {
     });
   }
 
+  Future<void> _initRecorder() async {
+    try {
+      await _recorder.openRecorder();
+      _recorderReady = true;
+    } catch (e) {
+      debugPrint('Recorder init error: $e');
+    }
+  }
+
   @override
   void dispose() {
     _recordTimer?.cancel();
-    _audioRecorder.dispose();
+    if (_recorderReady) {
+      _recorder.closeRecorder();
+    }
     _audioPlayer.dispose();
     _msgCtrl.dispose();
     _scrollCtrl.dispose();
@@ -200,41 +213,38 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> _startRecording() async {
     try {
-      if (await _audioRecorder.hasPermission()) {
-        final dir = await getTemporaryDirectory();
-        final path =
-            '${dir.path}/voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
-        await _audioRecorder.start(
-          const RecordConfig(
-            encoder: AudioEncoder.aacLc,
-            bitRate: 32000,
-            sampleRate: 16000,
-          ),
-          path: path,
-        );
-        setState(() {
-          _isRecording = true;
-          _recordSeconds = 0;
-        });
-        _recordTimer?.cancel();
-        _recordTimer = Timer.periodic(const Duration(seconds: 1), (t) {
-          if (!mounted) return;
-          setState(() => _recordSeconds++);
-          if (_recordSeconds >= 60) {
-            _stopAndSendRecording();
-          }
-        });
-      } else {
-        _snack('Microphone permission is required for voice messages.');
+      if (!_recorderReady) {
+        await _initRecorder();
       }
+      final dir = await getTemporaryDirectory();
+      final path =
+          '${dir.path}/voice_${DateTime.now().millisecondsSinceEpoch}.aac';
+      await _recorder.startRecorder(
+        toFile: path,
+        codec: Codec.aacADTS,
+        bitRate: 32000,
+        sampleRate: 16000,
+      );
+      setState(() {
+        _isRecording = true;
+        _recordSeconds = 0;
+      });
+      _recordTimer?.cancel();
+      _recordTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+        if (!mounted) return;
+        setState(() => _recordSeconds++);
+        if (_recordSeconds >= 60) {
+          _stopAndSendRecording();
+        }
+      });
     } catch (e) {
-      _snack('Cannot start recording: $e');
+      _snack('Please allow Microphone permission in App Settings.');
     }
   }
 
   Future<void> _cancelRecording() async {
     _recordTimer?.cancel();
-    await _audioRecorder.stop();
+    await _recorder.stopRecorder();
     if (mounted) {
       setState(() {
         _isRecording = false;
@@ -246,7 +256,7 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<void> _stopAndSendRecording() async {
     _recordTimer?.cancel();
     final dur = _recordSeconds > 0 ? _recordSeconds : 1;
-    final path = await _audioRecorder.stop();
+    final path = await _recorder.stopRecorder();
     if (mounted) {
       setState(() {
         _isRecording = false;
@@ -266,7 +276,7 @@ class _ChatScreenState extends State<ChatScreen> {
         await _sendMessage(
           type: 'voice',
           fileBase64: b64,
-          fileName: 'voice.m4a',
+          fileName: 'voice.aac',
           durationSec: dur,
         );
       }
@@ -285,7 +295,7 @@ class _ChatScreenState extends State<ChatScreen> {
         await _audioPlayer.stop();
         final bytes = base64Decode(b64);
         final dir = await getTemporaryDirectory();
-        final file = File('${dir.path}/play_$msgId.m4a');
+        final file = File('${dir.path}/play_$msgId.aac');
         await file.writeAsBytes(bytes);
         setState(() => _playingMsgId = msgId);
         await _audioPlayer.play(DeviceFileSource(file.path));
