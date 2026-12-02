@@ -89,7 +89,6 @@ class _ChatScreenState extends State<ChatScreen> {
         : (type == 'image' ? 'Photo' : 'PDF: $fileName');
 
     if (widget.myPhone != widget.peerPhone) {
-      // Check if peer already accepted chat
       final acceptedSnap = await _db
           .child('recent_chats')
           .child(widget.peerPhone)
@@ -125,7 +124,6 @@ class _ChatScreenState extends State<ChatScreen> {
           'timestamp': now,
         });
       } else {
-        // Send as a Chat Request first
         await _db
             .child('chat_requests')
             .child(widget.peerPhone)
@@ -267,10 +265,11 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Scaffold(
-      backgroundColor: kLightBrownBg,
+      backgroundColor: isDark ? kDarkBrownBg : kLightBrownBg,
       appBar: AppBar(
-        backgroundColor: kPrimaryBlue,
+        backgroundColor: isDark ? const Color(0xFF1565C0) : kPrimaryBlue,
         foregroundColor: Colors.white,
         title: StreamBuilder(
           stream: _db.child('users').child(widget.peerPhone).onValue,
@@ -365,6 +364,10 @@ class _ChatScreenState extends State<ChatScreen> {
                     final timeStr = DateFormat('hh:mm a')
                         .format(DateTime.fromMillisecondsSinceEpoch(ts));
 
+                    final bubbleColor = isMe
+                        ? (isDark ? kDarkBlueBubble : kLightBlueBubble)
+                        : (isDark ? const Color(0xFF2B2B30) : Colors.white);
+
                     return Align(
                       alignment:
                           isMe ? Alignment.centerRight : Alignment.centerLeft,
@@ -378,7 +381,7 @@ class _ChatScreenState extends State<ChatScreen> {
                             maxWidth: MediaQuery.of(context).size.width * 0.75,
                           ),
                           decoration: BoxDecoration(
-                            color: isMe ? kLightBlueBubble : Colors.white,
+                            color: bubbleColor,
                             borderRadius: BorderRadius.circular(14),
                             boxShadow: const [
                               BoxShadow(
@@ -394,7 +397,11 @@ class _ChatScreenState extends State<ChatScreen> {
                               if (type == 'text')
                                 Text(
                                   m['text'] ?? '',
-                                  style: const TextStyle(fontSize: 16),
+                                  style: TextStyle(
+                                    fontSize: 16,
+                                    color:
+                                        isDark ? Colors.white : Colors.black87,
+                                  ),
                                 ),
                               if (type == 'image') ...[
                                 Builder(builder: (_) {
@@ -424,10 +431,13 @@ class _ChatScreenState extends State<ChatScreen> {
                                       Flexible(
                                         child: Text(
                                           m['fileName'] ?? 'PDF Document',
-                                          style: const TextStyle(
+                                          style: TextStyle(
                                             fontWeight: FontWeight.bold,
                                             decoration:
                                                 TextDecoration.underline,
+                                            color: isDark
+                                                ? Colors.white
+                                                : Colors.black87,
                                           ),
                                         ),
                                       ),
@@ -439,7 +449,10 @@ class _ChatScreenState extends State<ChatScreen> {
                               Text(
                                 timeStr,
                                 style: TextStyle(
-                                    fontSize: 10, color: Colors.grey[600]),
+                                    fontSize: 10,
+                                    color: isDark
+                                        ? Colors.white70
+                                        : Colors.grey[600]),
                               ),
                             ],
                           ),
@@ -453,7 +466,7 @@ class _ChatScreenState extends State<ChatScreen> {
           ),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-            color: const Color(0xFFF7F2EC),
+            color: isDark ? const Color(0xFF1A1D24) : const Color(0xFFF7F2EC),
             child: Row(
               children: [
                 IconButton(
@@ -474,7 +487,8 @@ class _ChatScreenState extends State<ChatScreen> {
                     decoration: InputDecoration(
                       hintText: 'Type a message...',
                       filled: true,
-                      fillColor: Colors.white,
+                      fillColor:
+                          isDark ? const Color(0xFF2B2F3A) : Colors.white,
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(24),
                         borderSide: BorderSide.none,
