@@ -1,369 +1,463 @@
 import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:open_filex/open_filex.dart';
+import 'package:intl/intl.dart';
 import 'main.dart';
 
-class AccountSettingsScreen extends StatefulWidget {
+class ChatScreen extends StatefulWidget {
   final String myPhone;
-  final String initialName;
+  final String myName;
+  final String peerPhone;
+  final String peerName;
 
-  const AccountSettingsScreen({
+  const ChatScreen({
     super.key,
     required this.myPhone,
-    required this.initialName,
+    required this.myName,
+    required this.peerPhone,
+    required this.peerName,
   });
 
   @override
-  State<AccountSettingsScreen> createState() => _AccountSettingsScreenState();
+  State<ChatScreen> createState() => _ChatScreenState();
 }
 
-class _AccountSettingsScreenState extends State<AccountSettingsScreen> {
-  final _nameCtrl = TextEditingController();
-  String _photoBase64 = '';
-  bool _loading = true;
-  bool _saving = false;
+class _ChatScreenState extends State<ChatScreen> {
+  final _msgCtrl = TextEditingController();
+  final _scrollCtrl = ScrollController();
+  bool _uploading = false;
 
   DatabaseReference get _db =>
       FirebaseDatabase.instanceFor(app: Firebase.app(), databaseURL: kDbUrl)
           .ref();
 
-  @override
-  void initState() {
-    super.initState();
-    _nameCtrl.text = widget.initialName;
-    _loadProfile();
+  String get _chatId {
+    final list = [widget.myPhone, widget.peerPhone]..sort();
+    return '${list[0]}_${list[1]}';
   }
 
-  Future<void> _loadProfile() async {
-    try {
-      final snap = await _db.child('users').child(widget.myPhone).get();
-      if (snap.exists && snap.value != null) {
-        final d = Map.from(snap.value as Map);
-        setState(() {
-          _nameCtrl.text = (d['name'] ?? widget.initialName).toString();
-          _photoBase64 = (d['photoBase64'] ?? '').toString();
-        });
+  Future<void> _sendMessage({
+    required String type,
+    String? text,
+    String? fileBase64,
+    String? fileName,
+  }) async {
+    if (widget.myPhone != widget.peerPhone) {
+      final blockedByPeer = await _db
+          .child('blocked')
+          .child(widget.peerPhone)
+          .child(widget.myPhone)
+          .get();
+      if (blockedByPeer.exists) {
+        _snack('මෙම පරිශීලකයා ඔබව Block කර ඇත.');
+        return;
       }
-    } catch (_) {}
-    if (mounted) setState(() => _loading = false);
-  }
+      final blockedByMe = await _db
+          .child('blocked')
+          .child(widget.myPhone)
+          .child(widget.peerPhone)
+          .get();
+      if (blockedByMe.exists) {
+        _snack('ඔබ මෙම අංකය Block කර ඇත. Chat Settings වලින් Unblock කරන්න.');
+        return;
+      }
+    }
 
-  Future<void> _pickPhoto() async {
-    final picker = ImagePicker();
-    final XFile? img = await picker.pickImage(
-      source: ImageSource.gallery,
-      imageQuality: 50,
-      maxWidth: 400,
-    );
-    if (img == null) return;
-    final bytes = await img.readAsBytes();
-    setState(() {
-      _photoBase64 = base64Encode(bytes);
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final msgRef = _db.child('chats').child(_chatId).push();
+
+    await msgRef.set({
+      'id': msgRef.key,
+      'sender': widget.myPhone,
+      'senderName': widget.myName,
+      'type': type,
+      'text': text ?? '',
+      'fileBase64': fileBase64 ?? '',
+      'fileName': fileName ?? '',
+      'timestamp': now,
     });
+
+    final preview = type == 'text'
+        ? (text ?? '')
+        : (type == 'image' ? '📷 Photo එකක් එවා ඇත' : '📄 PDF: $fileName');
+
+    if (widget.myPhone != widget.peerPhone) {
+      await _db
+          .child('recent_chats')
+          .child(widget.myPhone)
+          .child(widget.peerPhone)
+          .set({
+        'peerPhone': widget.peerPhone,
+        'peerName': widget.peerName,
+        'lastMessage': preview,
+        'timestamp': now,
+      });
+
+      await _db
+          .child('recent_chats')
+          .child(widget.peerPhone)
+          .child(widget.myPhone)
+          .set({
+        'peerPhone': widget.myPhone,
+        'peerName': widget.myName,
+        'lastMessage': preview,
+        'timestamp': now,
+      });
+
+      await _db.child('notifications').child(widget.peerPhone).push().set({
+        'senderName': widget.myName,
+        'preview': preview,
+        'timestamp': now,
+      });
+    }
   }
 
-  Future<void> _save() async {
-    final newName = _nameCtrl.text.trim();
-    if (newName.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Nickname එක හිස්ව තැබිය නොහැක.')),
-      );
-      return;
-    }
-    setState(() => _saving = true);
+  Future<void> _sendText() async {
+    final txt = _msgCtrl.text.trim();
+    if (txt.isEmpty) return;
+    _msgCtrl.clear();
+    await _sendMessage(type: 'text', text: txt);
+  }
+
+  Future<void> _pickAndSendPhoto() async {
+    final picker = ImagePicker();
+    final XFile? image = await picker.pickImage(
+      source: ImageSource.gallery,
+      imageQuality: 65,
+      maxWidth: 1280,
+    );
+    if (image == null) return;
+
+    setState(() => _uploading = true);
     try {
-      await _db.child('users').child(widget.myPhone).update({
-        'name': newName,
-        'photoBase64': _photoBase64,
-      });
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('user_name', newName);
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Account විස්තර සුරැකුණා!')),
-      );
-      Navigator.pop(context, newName);
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('දෝෂයකි: $e')));
+      final bytes = await image.readAsBytes();
+      if (bytes.length > 2500000) {
+        _snack('Photo එක ඉතා විශාලයි (2.5MB ට අඩු එකක් තෝරන්න).');
+      } else {
+        final b64 = base64Encode(bytes);
+        await _sendMessage(
+          type: 'image',
+          fileBase64: b64,
+          fileName: image.name,
+        );
       }
+    } catch (e) {
+      _snack('Photo යැවීමේ දෝෂයකි: $e');
     }
-    if (mounted) setState(() => _saving = false);
+    if (mounted) setState(() => _uploading = false);
+  }
+
+  Future<void> _pickAndSendPdf() async {
+    final result = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['pdf'],
+    );
+    if (result == null || result.files.single.path == null) return;
+
+    setState(() => _uploading = true);
+    try {
+      final file = File(result.files.single.path!);
+      final bytes = await file.readAsBytes();
+      if (bytes.length > 3500000) {
+        _snack('PDF ගොනුව 3.5MB ට වඩා කුඩා විය යුතුය.');
+      } else {
+        final b64 = base64Encode(bytes);
+        await _sendMessage(
+          type: 'pdf',
+          fileBase64: b64,
+          fileName: result.files.single.name,
+        );
+      }
+    } catch (e) {
+      _snack('PDF යැවීමේ දෝෂයකි: $e');
+    }
+    if (mounted) setState(() => _uploading = false);
+  }
+
+  Future<void> _openPdf(String b64, String fileName) async {
+    try {
+      final bytes = base64Decode(b64);
+      final dir = await getTemporaryDirectory();
+      final file = File('${dir.path}/$fileName');
+      await file.writeAsBytes(bytes);
+      await OpenFilex.open(file.path);
+    } catch (e) {
+      _snack('PDF විවෘත කළ නොහැක: $e');
+    }
+  }
+
+  void _openFullImage(Uint8List bytes) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => Scaffold(
+          backgroundColor: Colors.black,
+          appBar: AppBar(
+            backgroundColor: Colors.black,
+            foregroundColor: Colors.white,
+          ),
+          body: Center(
+            child: InteractiveViewer(child: Image.memory(bytes)),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _snack(String msg) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      backgroundColor: const Color(0xFFECE5DD),
       appBar: AppBar(
         backgroundColor: const Color(0xFF008069),
         foregroundColor: Colors.white,
-        title: const Text('Account Settings'),
-      ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : ListView(
-              padding: const EdgeInsets.all(20),
+        title: StreamBuilder(
+          stream: _db.child('users').child(widget.peerPhone).onValue,
+          builder: (context, AsyncSnapshot<DatabaseEvent> snap) {
+            bool online = false;
+            bool hideNum = false;
+            String liveName = widget.peerName;
+            if (snap.hasData && snap.data!.snapshot.value != null) {
+              final d = Map.from(snap.data!.snapshot.value as Map);
+              online = d['online'] == true;
+              hideNum = d['hideNumber'] == true;
+              if (widget.myPhone != widget.peerPhone && d['name'] != null) {
+                liveName = d['name'].toString();
+              }
+            }
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Center(
-                  child: Stack(
-                    children: [
-                      CircleAvatar(
-                        radius: 56,
-                        backgroundColor: const Color(0xFF008069),
-                        backgroundImage: _photoBase64.isNotEmpty
-                            ? MemoryImage(base64Decode(_photoBase64))
-                            : null,
-                        child: _photoBase64.isEmpty
-                            ? Text(
-                                _nameCtrl.text.isNotEmpty
-                                    ? _nameCtrl.text[0].toUpperCase()
-                                    : '?',
-                                style: const TextStyle(
-                                  fontSize: 40,
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              )
-                            : null,
-                      ),
-                      Positioned(
-                        right: 0,
-                        bottom: 0,
-                        child: CircleAvatar(
-                          backgroundColor: const Color(0xFF128C7E),
-                          child: IconButton(
-                            icon: const Icon(Icons.camera_alt,
-                                color: Colors.white, size: 20),
-                            onPressed: _pickPhoto,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                if (_photoBase64.isNotEmpty)
-                  TextButton.icon(
-                    onPressed: () => setState(() => _photoBase64 = ''),
-                    icon: const Icon(Icons.delete, color: Colors.red),
-                    label: const Text('Profile Photo ඉවත් කරන්න',
-                        style: TextStyle(color: Colors.red)),
-                  ),
-                const SizedBox(height: 24),
-                TextField(
-                  controller: _nameCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Nickname (පෙන්වන නම)',
-                    prefixIcon: Icon(Icons.person),
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                TextFormField(
-                  initialValue: widget.myPhone,
-                  readOnly: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Phone Number (වෙනස් කළ නොහැක)',
-                    prefixIcon: Icon(Icons.phone),
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 24),
-                SizedBox(
-                  height: 48,
-                  child: ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF008069),
-                      foregroundColor: Colors.white,
-                    ),
-                    onPressed: _saving ? null : _save,
-                    icon: const Icon(Icons.save),
-                    label: Text(
-                      _saving ? 'සුරකිමින් පවතී...' : 'වෙනස්කම් Save කරන්න',
-                      style: const TextStyle(fontSize: 16),
-                    ),
-                  ),
+                Text(liveName, style: const TextStyle(fontSize: 18)),
+                Text(
+                  widget.myPhone == widget.peerPhone
+                      ? 'Saved Messages'
+                      : (online
+                          ? 'Online'
+                          : (hideNum ? 'Hidden Number' : widget.peerPhone)),
+                  style: const TextStyle(fontSize: 12, color: Colors.white70),
                 ),
               ],
-            ),
-    );
-  }
-}
-
-class ChatSettingsScreen extends StatefulWidget {
-  final String myPhone;
-  const ChatSettingsScreen({super.key, required this.myPhone});
-
-  @override
-  State<ChatSettingsScreen> createState() => _ChatSettingsScreenState();
-}
-
-class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
-  final _blockCtrl = TextEditingController();
-  bool _hideNumber = false;
-  bool _notifications = true;
-  bool _loading = true;
-
-  DatabaseReference get _db =>
-      FirebaseDatabase.instanceFor(app: Firebase.app(), databaseURL: kDbUrl)
-          .ref();
-
-  @override
-  void initState() {
-    super.initState();
-    _loadSettings();
-  }
-
-  Future<void> _loadSettings() async {
-    final prefs = await SharedPreferences.getInstance();
-    _notifications = prefs.getBool('notif_enabled') ?? true;
-    try {
-      final snap = await _db.child('users').child(widget.myPhone).get();
-      if (snap.exists && snap.value != null) {
-        final d = Map.from(snap.value as Map);
-        _hideNumber = d['hideNumber'] == true;
-      }
-    } catch (_) {}
-    if (mounted) setState(() => _loading = false);
-  }
-
-  Future<void> _toggleHideNumber(bool val) async {
-    setState(() => _hideNumber = val);
-    await _db
-        .child('users')
-        .child(widget.myPhone)
-        .update({'hideNumber': val});
-  }
-
-  Future<void> _toggleNotifications(bool val) async {
-    setState(() => _notifications = val);
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('notif_enabled', val);
-  }
-
-  Future<void> _blockNumber() async {
-    final num = _blockCtrl.text.replaceAll(RegExp(r'[^0-9]'), '');
-    if (num.length < 9 || num == widget.myPhone) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('නිවැරදි Phone Number එකක් ඇතුළත් කරන්න.')),
-      );
-      return;
-    }
-    _blockCtrl.clear();
-    await _db.child('blocked').child(widget.myPhone).child(num).set(true);
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('$num අංකය Block කරන ලදී.')),
-      );
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        backgroundColor: const Color(0xFF008069),
-        foregroundColor: Colors.white,
-        title: const Text('Chat Settings'),
+            );
+          },
+        ),
       ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : ListView(
-              padding: const EdgeInsets.all(16),
-              children: [
-                SwitchListTile(
-                  activeColor: const Color(0xFF008069),
-                  secondary: const Icon(Icons.visibility_off,
-                      color: Color(0xFF008069)),
-                  title: const Text('Hide Number (අංකය සඟවන්න)',
-                      style: TextStyle(fontWeight: FontWeight.bold)),
-                  subtitle:
-                      const Text('යාළුවන්ට ඔබේ Phone Number එක නොපෙන්වයි'),
-                  value: _hideNumber,
-                  onChanged: _toggleHideNumber,
-                ),
-                const Divider(),
-                SwitchListTile(
-                  activeColor: const Color(0xFF008069),
-                  secondary: const Icon(Icons.notifications_active,
-                      color: Color(0xFF008069)),
-                  title: const Text('Notifications (පණිවිඩ දැනුම්දීම්)',
-                      style: TextStyle(fontWeight: FontWeight.bold)),
-                  subtitle: const Text('නව පණිවිඩ පැමිණි විට දැනුම් දෙන්න'),
-                  value: _notifications,
-                  onChanged: _toggleNotifications,
-                ),
-                const Divider(),
-                const SizedBox(height: 12),
-                const Text(
-                  'Block Number (අංක අවහිර කිරීම)',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _blockCtrl,
-                        keyboardType: TextInputType.phone,
-                        decoration: const InputDecoration(
-                          hintText: 'Block කළ යුතු අංකය (07XXXXXXXX)',
-                          border: OutlineInputBorder(),
-                          contentPadding: EdgeInsets.symmetric(horizontal: 12),
+      body: Column(
+        children: [
+          if (_uploading) const LinearProgressIndicator(),
+          Expanded(
+            child: StreamBuilder(
+              stream: _db
+                  .child('chats')
+                  .child(_chatId)
+                  .orderByChild('timestamp')
+                  .onValue,
+              builder: (context, AsyncSnapshot<DatabaseEvent> snapshot) {
+                if (!snapshot.hasData) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                final raw = snapshot.data!.snapshot.value;
+                if (raw == null) {
+                  return const Center(
+                    child: Text('පළමු පණිවිඩය යවා කතාබහ අරඹන්න! 👋'),
+                  );
+                }
+                final map = Map.from(raw as Map);
+                final messages = map.values
+                    .map((e) => Map.from(e as Map))
+                    .toList()
+                  ..sort((a, b) =>
+                      (a['timestamp'] ?? 0).compareTo(b['timestamp'] ?? 0));
+
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (_scrollCtrl.hasClients) {
+                    _scrollCtrl.jumpTo(_scrollCtrl.position.maxScrollExtent);
+                  }
+                });
+
+                return ListView.builder(
+                  controller: _scrollCtrl,
+                  padding: const EdgeInsets.all(10),
+                  itemCount: messages.length,
+                  itemBuilder: (context, idx) {
+                    final m = messages[idx];
+                    final isMe = m['sender'] == widget.myPhone;
+                    final type = m['type'] ?? 'text';
+                    final ts = m['timestamp'] ?? 0;
+                    final timeStr = DateFormat('hh:mm a')
+                        .format(DateTime.fromMillisecondsSinceEpoch(ts));
+
+                    return Align(
+                      alignment:
+                          isMe ? Alignment.centerRight : Alignment.centerLeft,
+                      child: GestureDetector(
+                        onLongPress: isMe
+                            ? () {
+                                showDialog(
+                                  context: context,
+                                  builder: (_) => AlertDialog(
+                                    title: const Text('පණිවිඩය මකන්නද?'),
+                                    actions: [
+                                      TextButton(
+                                        onPressed: () => Navigator.pop(context),
+                                        child: const Text('නැත'),
+                                      ),
+                                      TextButton(
+                                        onPressed: () {
+                                          _db
+                                              .child('chats')
+                                              .child(_chatId)
+                                              .child(m['id'])
+                                              .remove();
+                                          Navigator.pop(context);
+                                        },
+                                        child: const Text('මකන්න',
+                                            style:
+                                                TextStyle(color: Colors.red)),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              }
+                            : null,
+                        child: Container(
+                          margin: const EdgeInsets.symmetric(vertical: 4),
+                          padding: const EdgeInsets.all(10),
+                          constraints: BoxConstraints(
+                            maxWidth: MediaQuery.of(context).size.width * 0.75,
+                          ),
+                          decoration: BoxDecoration(
+                            color:
+                                isMe ? const Color(0xFFDCF8C6) : Colors.white,
+                            borderRadius: BorderRadius.circular(12),
+                            boxShadow: const [
+                              BoxShadow(
+                                color: Colors.black12,
+                                blurRadius: 2,
+                                offset: Offset(0, 1),
+                              )
+                            ],
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              if (type == 'text')
+                                Text(
+                                  m['text'] ?? '',
+                                  style: const TextStyle(fontSize: 16),
+                                ),
+                              if (type == 'image') ...[
+                                Builder(builder: (_) {
+                                  final bytes =
+                                      base64Decode(m['fileBase64'] ?? '');
+                                  return GestureDetector(
+                                    onTap: () => _openFullImage(bytes),
+                                    child: ClipRRect(
+                                      borderRadius: BorderRadius.circular(8),
+                                      child: Image.memory(bytes,
+                                          height: 200, fit: BoxFit.cover),
+                                    ),
+                                  );
+                                }),
+                              ],
+                              if (type == 'pdf') ...[
+                                InkWell(
+                                  onTap: () => _openPdf(
+                                      m['fileBase64'] ?? '',
+                                      m['fileName'] ?? 'document.pdf'),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(Icons.picture_as_pdf,
+                                          color: Colors.red, size: 32),
+                                      const SizedBox(width: 8),
+                                      Flexible(
+                                        child: Text(
+                                          m['fileName'] ?? 'PDF Document',
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            decoration:
+                                                TextDecoration.underline,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                              const SizedBox(height: 4),
+                              Text(
+                                timeStr,
+                                style: TextStyle(
+                                    fontSize: 10, color: Colors.grey[600]),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    ElevatedButton(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.red,
-                        foregroundColor: Colors.white,
-                        minimumSize: const Size(80, 48),
-                      ),
-                      onPressed: _blockNumber,
-                      child: const Text('Block'),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                const Text(
-                  'Block කළ අංක ලැයිස්තුව:',
-                  style: TextStyle(color: Colors.grey),
-                ),
-                StreamBuilder(
-                  stream: _db.child('blocked').child(widget.myPhone).onValue,
-                  builder: (context, AsyncSnapshot<DatabaseEvent> snap) {
-                    if (!snap.hasData || snap.data!.snapshot.value == null) {
-                      return const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 12),
-                        child: Text('Block කළ අංක කිසිවක් නැත.'),
-                      );
-                    }
-                    final map = Map.from(snap.data!.snapshot.value as Map);
-                    final keys = map.keys.toList();
-                    return Column(
-                      children: keys.map((k) {
-                        return ListTile(
-                          leading: const Icon(Icons.block, color: Colors.red),
-                          title: Text(k.toString()),
-                          trailing: TextButton(
-                            onPressed: () => _db
-                                .child('blocked')
-                                .child(widget.myPhone)
-                                .child(k.toString())
-                                .remove(),
-                            child: const Text('Unblock'),
-                          ),
-                        );
-                      }).toList(),
                     );
                   },
+                );
+              },
+            ),
+          ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+            color: Colors.white,
+            child: Row(
+              children: [
+                IconButton(
+                  icon: const Icon(Icons.photo, color: Color(0xFF008069)),
+                  tooltip: 'Photo යවන්න',
+                  onPressed: _uploading ? null : _pickAndSendPhoto,
+                ),
+                IconButton(
+                  icon: const Icon(Icons.picture_as_pdf, color: Colors.red),
+                  tooltip: 'PDF යවන්න',
+                  onPressed: _uploading ? null : _pickAndSendPdf,
+                ),
+                Expanded(
+                  child: TextField(
+                    controller: _msgCtrl,
+                    textInputAction: TextInputAction.send,
+                    onSubmitted: (_) => _sendText(),
+                    decoration: InputDecoration(
+                      hintText: 'පණිවිඩයක් ලියන්න...',
+                      filled: true,
+                      fillColor: Colors.grey[100],
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(24),
+                        borderSide: BorderSide.none,
+                      ),
+                      contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 10),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                CircleAvatar(
+                  backgroundColor: const Color(0xFF008069),
+                  child: IconButton(
+                    icon: const Icon(Icons.send, color: Colors.white),
+                    onPressed: _sendText,
+                  ),
                 ),
               ],
             ),
+          ),
+        ],
+      ),
     );
   }
 }
