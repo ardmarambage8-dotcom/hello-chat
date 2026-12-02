@@ -79,15 +79,15 @@ class _LoginScreenState extends State<LoginScreen> {
     final name = _nameCtrl.text.trim();
 
     if (phone.length < 9) {
-      _showMsg('නිවැරදි Phone Number එකක් ඇතුළත් කරන්න.');
+      _showMsg('Please enter a valid phone number.');
       return;
     }
     if (pin.length < 4) {
-      _showMsg('අංක 4ක රහස් PIN එකක් ඇතුළත් කරන්න.');
+      _showMsg('Please enter a 4-digit PIN.');
       return;
     }
     if (_isRegister && name.isEmpty) {
-      _showMsg('ඔබේ නම ඇතුළත් කරන්න.');
+      _showMsg('Please enter your name.');
       return;
     }
 
@@ -98,7 +98,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
       if (_isRegister) {
         if (snap.exists) {
-          _showMsg('මෙම අංකය දැනටමත් ලියාපදිංචි වී ඇත. Login වෙන්න.');
+          _showMsg('Phone number already registered. Please Login.');
           setState(() => _busy = false);
           return;
         }
@@ -112,13 +112,13 @@ class _LoginScreenState extends State<LoginScreen> {
         await _saveAndEnter(phone, name);
       } else {
         if (!snap.exists) {
-          _showMsg('මෙම අංකය සොයාගත නොහැක. මුලින් Register වෙන්න.');
+          _showMsg('Account not found. Please Register first.');
           setState(() => _busy = false);
           return;
         }
         final data = Map.from(snap.value as Map);
         if (data['pin'] != pin) {
-          _showMsg('PIN අංකය වැරදියි!');
+          _showMsg('Incorrect PIN!');
           setState(() => _busy = false);
           return;
         }
@@ -126,7 +126,7 @@ class _LoginScreenState extends State<LoginScreen> {
         await _saveAndEnter(phone, data['name'] ?? phone);
       }
     } catch (e) {
-      _showMsg('දෝෂයකි: $e');
+      _showMsg('Error: $e');
     }
     if (mounted) setState(() => _busy = false);
   }
@@ -150,15 +150,16 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Scaffold(
-      backgroundColor: const Color(0xFFECE5DD),
+      backgroundColor: isDark ? kDarkBrownBg : kLightBrownBg,
       body: Center(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
           child: Card(
             elevation: 4,
             shape:
-                RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
             child: Padding(
               padding: const EdgeInsets.all(24),
               child: Column(
@@ -166,7 +167,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 children: [
                   const CircleAvatar(
                     radius: 36,
-                    backgroundColor: Color(0xFF008069),
+                    backgroundColor: kPrimaryBlue,
                     child: Icon(Icons.chat_bubble_rounded,
                         size: 38, color: Colors.white),
                   ),
@@ -176,19 +177,20 @@ class _LoginScreenState extends State<LoginScreen> {
                     style: TextStyle(
                       fontSize: 28,
                       fontWeight: FontWeight.bold,
-                      color: Color(0xFF008069),
+                      color: kPrimaryBlue,
                     ),
                   ),
                   Text(
-                    _isRegister ? 'නව ගිණුමක් සාදන්න' : 'ඔබේ ගිණුමට ඇතුළු වන්න',
-                    style: TextStyle(color: Colors.grey[700]),
+                    _isRegister ? 'Create a new account' : 'Sign in to continue',
+                    style: TextStyle(
+                        color: isDark ? Colors.grey[300] : Colors.grey[700]),
                   ),
                   const SizedBox(height: 20),
                   if (_isRegister) ...[
                     TextField(
                       controller: _nameCtrl,
                       decoration: const InputDecoration(
-                        labelText: 'ඔබේ නම (Name)',
+                        labelText: 'Your Name',
                         prefixIcon: Icon(Icons.person),
                         border: OutlineInputBorder(),
                       ),
@@ -199,7 +201,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     controller: _phoneCtrl,
                     keyboardType: TextInputType.phone,
                     decoration: const InputDecoration(
-                      labelText: 'දුරකථන අංකය (07XXXXXXXX)',
+                      labelText: 'Phone Number (07XXXXXXXX)',
                       prefixIcon: Icon(Icons.phone),
                       border: OutlineInputBorder(),
                     ),
@@ -211,7 +213,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     maxLength: 4,
                     obscureText: true,
                     decoration: const InputDecoration(
-                      labelText: 'අංක 4ක රහස් PIN එක',
+                      labelText: '4-Digit Secret PIN',
                       prefixIcon: Icon(Icons.lock),
                       border: OutlineInputBorder(),
                       counterText: '',
@@ -223,14 +225,14 @@ class _LoginScreenState extends State<LoginScreen> {
                     height: 48,
                     child: ElevatedButton(
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF008069),
+                        backgroundColor: kPrimaryBlue,
                         foregroundColor: Colors.white,
                       ),
                       onPressed: _busy ? null : _submit,
                       child: _busy
                           ? const CircularProgressIndicator(color: Colors.white)
                           : Text(
-                              _isRegister ? 'Register වෙන්න' : 'Login වෙන්න',
+                              _isRegister ? 'Register' : 'Login',
                               style: const TextStyle(fontSize: 16),
                             ),
                     ),
@@ -240,8 +242,8 @@ class _LoginScreenState extends State<LoginScreen> {
                     onPressed: () => setState(() => _isRegister = !_isRegister),
                     child: Text(
                       _isRegister
-                          ? 'දැනටමත් ගිණුමක් තිබේද? Login වෙන්න'
-                          : 'අලුත් කෙනෙක්ද? Register වෙන්න',
+                          ? 'Already have an account? Login'
+                          : 'New user? Create an account',
                     ),
                   ),
                 ],
@@ -328,9 +330,10 @@ class _AccountSettingsScreenState extends State<AccountSettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Scaffold(
       appBar: AppBar(
-        backgroundColor: const Color(0xFF008069),
+        backgroundColor: isDark ? const Color(0xFF1565C0) : kPrimaryBlue,
         foregroundColor: Colors.white,
         title: const Text('Account Settings'),
       ),
@@ -344,7 +347,7 @@ class _AccountSettingsScreenState extends State<AccountSettingsScreen> {
                     children: [
                       CircleAvatar(
                         radius: 56,
-                        backgroundColor: const Color(0xFF008069),
+                        backgroundColor: kPrimaryBlue,
                         backgroundImage: _photoBase64.isNotEmpty
                             ? MemoryImage(base64Decode(_photoBase64))
                             : null,
@@ -362,7 +365,7 @@ class _AccountSettingsScreenState extends State<AccountSettingsScreen> {
                         right: 0,
                         bottom: 0,
                         child: CircleAvatar(
-                          backgroundColor: const Color(0xFF128C7E),
+                          backgroundColor: Colors.blue[700],
                           child: IconButton(
                             icon: const Icon(Icons.camera_alt,
                                 color: Colors.white, size: 20),
@@ -377,14 +380,14 @@ class _AccountSettingsScreenState extends State<AccountSettingsScreen> {
                   TextButton.icon(
                     onPressed: () => setState(() => _photoBase64 = ''),
                     icon: const Icon(Icons.delete, color: Colors.red),
-                    label: const Text('Profile Photo ඉවත් කරන්න',
+                    label: const Text('Remove Profile Photo',
                         style: TextStyle(color: Colors.red)),
                   ),
                 const SizedBox(height: 24),
                 TextField(
                   controller: _nameCtrl,
                   decoration: const InputDecoration(
-                    labelText: 'Nickname (පෙන්වන නම)',
+                    labelText: 'Nickname',
                     prefixIcon: Icon(Icons.person),
                     border: OutlineInputBorder(),
                   ),
@@ -394,12 +397,12 @@ class _AccountSettingsScreenState extends State<AccountSettingsScreen> {
                   height: 48,
                   child: ElevatedButton.icon(
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF008069),
+                      backgroundColor: kPrimaryBlue,
                       foregroundColor: Colors.white,
                     ),
                     onPressed: _saving ? null : _save,
                     icon: const Icon(Icons.save),
-                    label: Text(_saving ? 'සුරකිමින්...' : 'Save කරන්න'),
+                    label: Text(_saving ? 'Saving...' : 'Save Changes'),
                   ),
                 ),
               ],
@@ -454,9 +457,10 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Scaffold(
       appBar: AppBar(
-        backgroundColor: const Color(0xFF008069),
+        backgroundColor: isDark ? const Color(0xFF1565C0) : kPrimaryBlue,
         foregroundColor: Colors.white,
         title: const Text('Chat Settings'),
       ),
@@ -466,12 +470,13 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
               padding: const EdgeInsets.all(16),
               children: [
                 SwitchListTile(
-                  activeColor: const Color(0xFF008069),
-                  secondary: const Icon(Icons.visibility_off,
-                      color: Color(0xFF008069)),
-                  title: const Text('Hide Number'),
+                  activeColor: kPrimaryBlue,
+                  secondary:
+                      const Icon(Icons.visibility_off, color: kPrimaryBlue),
+                  title: const Text('Hide Number',
+                      style: TextStyle(fontWeight: FontWeight.bold)),
                   subtitle:
-                      const Text('යාළුවන්ට ඔබේ Phone Number එක නොපෙන්වයි'),
+                      const Text('Hide your phone number from other users'),
                   value: _hideNumber,
                   onChanged: (val) async {
                     setState(() => _hideNumber = val);
@@ -483,11 +488,12 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
                 ),
                 const Divider(),
                 SwitchListTile(
-                  activeColor: const Color(0xFF008069),
+                  activeColor: kPrimaryBlue,
                   secondary: const Icon(Icons.notifications_active,
-                      color: Color(0xFF008069)),
-                  title: const Text('Notification'),
-                  subtitle: const Text('නව පණිවිඩ පැමිණි විට දැනුම් දෙන්න'),
+                      color: kPrimaryBlue),
+                  title: const Text('Notifications',
+                      style: TextStyle(fontWeight: FontWeight.bold)),
+                  subtitle: const Text('Alert when new messages arrive'),
                   value: _notifications,
                   onChanged: (val) async {
                     setState(() => _notifications = val);
@@ -531,7 +537,7 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
                     if (!snap.hasData || snap.data!.snapshot.value == null) {
                       return const Padding(
                         padding: EdgeInsets.only(top: 12),
-                        child: Text('Block කළ අංක නැත.'),
+                        child: Text('No blocked numbers.'),
                       );
                     }
                     final map = Map.from(snap.data!.snapshot.value as Map);
