@@ -20,6 +20,7 @@ jobs:
         with:
           flutter-version: '3.24.3'
           channel: 'stable'
+          cache: true
 
       - name: Setup Android Project
         run: |
@@ -29,6 +30,7 @@ jobs:
 
       - name: Configure Gradle & AndroidManifest
         run: |
+          sed -i 's/mavenCentral()/maven { url "https:\/\/maven-central.storage-download.googleapis.com\/maven2\/" }\n        mavenCentral()/g' android/build.gradle android/settings.gradle || true
           sed -i 's/com.aruna.hello_chat/com.aruna.hello/g' android/app/build.gradle
           sed -i 's/com.android.application"/com.android.application"\n    id "com.google.gms.google-services"/' android/app/build.gradle || true
           if ! grep -q "com.google.gms.google-services" android/app/build.gradle; then
@@ -38,13 +40,20 @@ jobs:
             sed -i 's/plugins {/plugins {\n    id "com.google.gms.google-services" version "4.4.2" apply false/' android/settings.gradle || true
           fi
           sed -i 's/minSdk = .*/minSdk = 23/' android/app/build.gradle
+          sed -i 's/compileOptions {/compileOptions {\n        coreLibraryDesugaringEnabled true/' android/app/build.gradle
+          cat << 'EOF' >> android/app/build.gradle
+
+          dependencies {
+              coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.0.4'
+          }
+          EOF
           sed -i 's/android:label="[^"]*"/android:label="Hello"/' android/app/src/main/AndroidManifest.xml
           sed -i 's/<application/<uses-permission android:name="android.permission.INTERNET"\/>\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"\/>\n    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"\/>\n    <application/' android/app/src/main/AndroidManifest.xml
 
       - name: Build APK
         run: |
           flutter pub get
-          flutter build apk --release
+          flutter build apk --release --no-shrink
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
