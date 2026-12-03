@@ -5,7 +5,6 @@ import 'package:firebase_database/firebase_database.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'main.dart';
-import 'tabs.dart';
 
 class AuthGate extends StatefulWidget {
   const AuthGate({super.key});
@@ -499,6 +498,59 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
                     setState(() => _notifications = val);
                     final prefs = await SharedPreferences.getInstance();
                     await prefs.setBool('notif_enabled', val);
+                  },
+                ),
+                const Divider(),
+                const SizedBox(height: 10),
+                const Row(
+                  children: [
+                    Text('🫥', style: TextStyle(fontSize: 18)),
+                    SizedBox(width: 8),
+                    Text('Hidden Chats & Friends',
+                        style: TextStyle(
+                            fontSize: 16, fontWeight: FontWeight.bold)),
+                  ],
+                ),
+                StreamBuilder(
+                  stream:
+                      _db.child('hidden_items').child(widget.myPhone).onValue,
+                  builder: (context, AsyncSnapshot<DatabaseEvent> snap) {
+                    if (!snap.hasData || snap.data!.snapshot.value == null) {
+                      return const Padding(
+                        padding: EdgeInsets.only(top: 8, bottom: 8),
+                        child: Text('No hidden chats or friends.'),
+                      );
+                    }
+                    final map = Map.from(snap.data!.snapshot.value as Map);
+                    return Column(
+                      children: map.entries.map((e) {
+                        final phone = e.key.toString();
+                        final val = e.value is Map
+                            ? Map.from(e.value as Map)
+                            : {'name': phone};
+                        final name = (val['name'] ?? phone).toString();
+                        return ListTile(
+                          leading: const Text('🫥',
+                              style: TextStyle(fontSize: 22)),
+                          title: Text(name,
+                              style:
+                                  const TextStyle(fontWeight: FontWeight.bold)),
+                          subtitle: Text(phone),
+                          trailing: ElevatedButton(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: kPrimaryBlue,
+                              foregroundColor: Colors.white,
+                            ),
+                            onPressed: () => _db
+                                .child('hidden_items')
+                                .child(widget.myPhone)
+                                .child(phone)
+                                .remove(),
+                            child: const Text('Unhide'),
+                          ),
+                        );
+                      }).toList(),
+                    );
                   },
                 ),
                 const Divider(),
