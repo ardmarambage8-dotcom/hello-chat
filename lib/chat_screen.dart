@@ -146,8 +146,8 @@ class _ChatScreenState extends State<ChatScreen> {
     await _syncRecentChatsBothSides(
         now: now, isCall: true, isVideo: isVideo);
 
-    // Send Call Notification through the same reliable notifications node
     await _db.child('notifications').child(widget.peerPhone).push().set({
+      'senderPhone': widget.myPhone,
       'senderName': widget.myName,
       'preview': isVideo
           ? '📹 Incoming Video Call...'
@@ -224,6 +224,7 @@ class _ChatScreenState extends State<ChatScreen> {
     await _syncRecentChatsBothSides(now: now, isCall: false);
 
     await _db.child('notifications').child(widget.peerPhone).push().set({
+      'senderPhone': widget.myPhone,
       'senderName': widget.myName,
       'preview': preview,
       'isCall': false,
