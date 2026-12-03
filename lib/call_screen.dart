@@ -44,11 +44,11 @@ class _CallScreenState extends State<CallScreen> {
 
   final List<StreamSubscription> _subs = [];
 
-  DatabaseReference get _callRef =>
+  DatabaseReference get _rootDb =>
       FirebaseDatabase.instanceFor(app: Firebase.app(), databaseURL: kDbUrl)
-          .ref()
-          .child('calls')
-          .child(widget.callId);
+          .ref();
+
+  DatabaseReference get _callRef => _rootDb.child('calls').child(widget.callId);
 
   @override
   void initState() {
@@ -120,7 +120,6 @@ class _CallScreenState extends State<CallScreen> {
       }
     };
 
-    // Listen for remote hangup
     _subs.add(_callRef.child('status').onValue.listen((event) {
       final st = event.snapshot.value?.toString();
       if (st == 'ended' || st == 'rejected') {
@@ -129,6 +128,7 @@ class _CallScreenState extends State<CallScreen> {
     }));
 
     if (widget.isCaller) {
+      final now = DateTime.now().millisecondsSinceEpoch;
       await _callRef.set({
         'callId': widget.callId,
         'callerPhone': widget.myPhone,
@@ -136,20 +136,28 @@ class _CallScreenState extends State<CallScreen> {
         'calleePhone': widget.peerPhone,
         'isVideo': widget.isVideo,
         'status': 'ringing',
-        'timestamp': ServerValue.timestamp,
+        'timestamp': now,
       });
 
-      await FirebaseDatabase.instanceFor(
-              app: Firebase.app(), databaseURL: kDbUrl)
-          .ref()
-          .child('incoming_calls')
-          .child(widget.peerPhone)
-          .set({
+      await _rootDb.child('incoming_calls').child(widget.peerPhone).set({
         'callId': widget.callId,
         'callerPhone': widget.myPhone,
         'callerName': widget.myName,
         'isVideo': widget.isVideo,
-        'timestamp': ServerValue.timestamp,
+        'timestamp': now,
+      });
+
+      // Mark missedCall = true on callee's chat entry until answered
+      await _rootDb
+          .child('recent_chats')
+          .child(widget.peerPhone)
+          .child(widget.myPhone)
+          .set({
+        'peerPhone': widget.myPhone,
+        'peerName': widget.myName,
+        'missedCall': true,
+        'missedVideo': widget.isVideo,
+        'timestamp': now,
       });
 
       final offer = await _peerConnection!.createOffer();
@@ -185,14 +193,12 @@ class _CallScreenState extends State<CallScreen> {
         }
       }));
     } else {
-      // Callee answering
-      await FirebaseDatabase.instanceFor(
-              app: Firebase.app(), databaseURL: kDbUrl)
-          .ref()
-          .child('incoming_calls')
+      await _rootDb.child('incoming_calls').child(widget.myPhone).remove();
+      await _rootDb
+          .child('recent_chats')
           .child(widget.myPhone)
-          .remove();
-
+          .child(widget.peerPhone)
+          .update({'missedCall': false});
       await _callRef.update({'status': 'connected'});
 
       final offerSnap = await _callRef.child('offer').get();
@@ -235,9 +241,7 @@ class _CallScreenState extends State<CallScreen> {
   Future<void> _endCall() async {
     try {
       await _callRef.update({'status': 'ended'});
-      await FirebaseDatabase.instanceFor(
-              app: Firebase.app(), databaseURL: kDbUrl)
-          .ref()
+      await _rootDb
           .child('incoming_calls')
           .child(widget.isCaller ? widget.peerPhone : widget.myPhone)
           .remove();
@@ -280,7 +284,6 @@ class _CallScreenState extends State<CallScreen> {
       backgroundColor: const Color(0xFF0A0F18),
       body: Stack(
         children: [
-          // Background: Remote Video or Ambient Glass Gradient
           if (widget.isVideo)
             Positioned.fill(
               child: RTCVideoView(
@@ -304,7 +307,6 @@ class _CallScreenState extends State<CallScreen> {
               ),
             ),
 
-          // Top Glass Header Bar
           Positioned(
             top: MediaQuery.of(context).padding.top + 16,
             left: 20,
@@ -351,7 +353,6 @@ class _CallScreenState extends State<CallScreen> {
             ),
           ),
 
-          // Center Glass Avatar for Audio Calls
           if (!widget.isVideo)
             Center(
               child: ClipRRect(
@@ -392,7 +393,6 @@ class _CallScreenState extends State<CallScreen> {
               ),
             ),
 
-          // Local Picture-in-Picture Glass Video Window
           if (widget.isVideo)
             Positioned(
               right: 20,
@@ -418,7 +418,6 @@ class _CallScreenState extends State<CallScreen> {
               ),
             ),
 
-          // Bottom Frosted Glass Control Dock
           Positioned(
             left: 22,
             right: 22,
