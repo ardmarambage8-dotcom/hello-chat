@@ -34,10 +34,18 @@ Future<void> initNotifications() async {
 
     const AndroidNotificationChannel msgChannel = AndroidNotificationChannel(
       'hello_chat_channel',
-      'Hello Messages & Calls',
-      description: 'Notifications for messages and incoming calls in Hello',
+      'Hello Messages',
+      description: 'Notifications for new messages in Hello',
       importance: Importance.max,
       playSound: true,
+    );
+    const AndroidNotificationChannel callChannel = AndroidNotificationChannel(
+      'hello_call_channel',
+      'Hello Incoming Calls',
+      description: 'High-priority alerts for incoming audio and video calls',
+      importance: Importance.max,
+      playSound: true,
+      enableVibration: true,
     );
     const AndroidNotificationChannel bgChannel = AndroidNotificationChannel(
       'hello_bg_service',
@@ -49,6 +57,7 @@ Future<void> initNotifications() async {
         .resolvePlatformSpecificImplementation<
             AndroidFlutterLocalNotificationsPlugin>();
     await androidImpl?.createNotificationChannel(msgChannel);
+    await androidImpl?.createNotificationChannel(callChannel);
     await androidImpl?.createNotificationChannel(bgChannel);
   } catch (e) {
     debugPrint('Notification init skipped: $e');
@@ -66,19 +75,29 @@ Future<void> requestNotifPermissionSafe() async {
   }
 }
 
-Future<void> showMessageNotification(String senderName, String body) async {
+Future<void> showMessageNotification(
+  String senderName,
+  String body, {
+  bool isCall = false,
+}) async {
   try {
-    const AndroidNotificationDetails androidDetails =
+    final AndroidNotificationDetails androidDetails =
         AndroidNotificationDetails(
-      'hello_chat_channel',
-      'Hello Messages & Calls',
-      channelDescription: 'Notifications for messages and incoming calls in Hello',
+      isCall ? 'hello_call_channel' : 'hello_chat_channel',
+      isCall ? 'Hello Incoming Calls' : 'Hello Messages',
+      channelDescription: isCall
+          ? 'High-priority alerts for incoming audio and video calls'
+          : 'Notifications for new messages in Hello',
       importance: Importance.max,
-      priority: Priority.high,
+      priority: Priority.max,
+      category: isCall
+          ? AndroidNotificationCategory.call
+          : AndroidNotificationCategory.message,
+      fullScreenIntent: isCall,
       playSound: true,
       enableVibration: true,
     );
-    const NotificationDetails details =
+    final NotificationDetails details =
         NotificationDetails(android: androidDetails);
     await flutterLocalNotificationsPlugin.show(
       DateTime.now().millisecondsSinceEpoch ~/ 1000,
@@ -117,24 +136,10 @@ void onBgStart(ServiceInstance service) async {
       await showMessageNotification(
         data['senderName'] ?? 'Hello',
         data['preview'] ?? 'New message',
+        isCall: data['isCall'] == true,
       );
     }
     await e.snapshot.ref.remove();
-  });
-
-  db.child('incoming_calls').child(myPhone).onValue.listen((e) async {
-    if (e.snapshot.value == null) return;
-    final p = await SharedPreferences.getInstance();
-    await p.reload();
-    final enabled = p.getBool('notif_enabled') ?? true;
-    final data = Map.from(e.snapshot.value as Map);
-    if (enabled) {
-      final isVid = data['isVideo'] == true;
-      await showMessageNotification(
-        data['callerName'] ?? 'Incoming Call',
-        isVid ? '📹 Incoming Video Call...' : '📞 Incoming Audio Call...',
-      );
-    }
   });
 }
 
@@ -296,6 +301,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
         await showMessageNotification(
           data['senderName'] ?? 'Hello',
           data['preview'] ?? 'New message',
+          isCall: data['isCall'] == true,
         );
       }
       e.snapshot.ref.remove();
