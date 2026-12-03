@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:flutter_background_service/flutter_background_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'firebase_options.dart';
 import 'auth_screens.dart';
@@ -31,17 +32,24 @@ Future<void> initNotifications() async {
         InitializationSettings(android: androidSettings);
     await flutterLocalNotificationsPlugin.initialize(initSettings);
 
-    const AndroidNotificationChannel channel = AndroidNotificationChannel(
+    const AndroidNotificationChannel msgChannel = AndroidNotificationChannel(
       'hello_chat_channel',
-      'Hello Messages',
-      description: 'Notifications for new messages in Hello',
+      'Hello Messages & Calls',
+      description: 'Notifications for messages and incoming calls in Hello',
       importance: Importance.max,
       playSound: true,
     );
-    await flutterLocalNotificationsPlugin
+    const AndroidNotificationChannel bgChannel = AndroidNotificationChannel(
+      'hello_bg_service',
+      'Hello Background Sync',
+      description: 'Keeps Hello connected for incoming messages and calls',
+      importance: Importance.low,
+    );
+    final androidImpl = flutterLocalNotificationsPlugin
         .resolvePlatformSpecificImplementation<
-            AndroidFlutterLocalNotificationsPlugin>()
-        ?.createNotificationChannel(channel);
+            AndroidFlutterLocalNotificationsPlugin>();
+    await androidImpl?.createNotificationChannel(msgChannel);
+    await androidImpl?.createNotificationChannel(bgChannel);
   } catch (e) {
     debugPrint('Notification init skipped: $e');
   }
@@ -63,8 +71,8 @@ Future<void> showMessageNotification(String senderName, String body) async {
     const AndroidNotificationDetails androidDetails =
         AndroidNotificationDetails(
       'hello_chat_channel',
-      'Hello Messages',
-      channelDescription: 'Notifications for new messages in Hello',
+      'Hello Messages & Calls',
+      channelDescription: 'Notifications for messages and incoming calls in Hello',
       importance: Importance.max,
       priority: Priority.high,
       playSound: true,
@@ -83,6 +91,73 @@ Future<void> showMessageNotification(String senderName, String body) async {
   }
 }
 
+@pragma('vm:entry-point')
+void onBgStart(ServiceInstance service) async {
+  DartPluginRegistrant.ensureInitialized();
+  try {
+    await Firebase.initializeApp(options: DefaultFirebaseOptions.android);
+  } catch (_) {}
+  await initNotifications();
+
+  final prefs = await SharedPreferences.getInstance();
+  final myPhone = prefs.getString('user_phone');
+  if (myPhone == null || myPhone.isEmpty) return;
+
+  final db =
+      FirebaseDatabase.instanceFor(app: Firebase.app(), databaseURL: kDbUrl)
+          .ref();
+
+  db.child('notifications').child(myPhone).onChildAdded.listen((e) async {
+    if (e.snapshot.value == null) return;
+    final p = await SharedPreferences.getInstance();
+    await p.reload();
+    final enabled = p.getBool('notif_enabled') ?? true;
+    final data = Map.from(e.snapshot.value as Map);
+    if (enabled) {
+      await showMessageNotification(
+        data['senderName'] ?? 'Hello',
+        data['preview'] ?? 'New message',
+      );
+    }
+    await e.snapshot.ref.remove();
+  });
+
+  db.child('incoming_calls').child(myPhone).onValue.listen((e) async {
+    if (e.snapshot.value == null) return;
+    final p = await SharedPreferences.getInstance();
+    await p.reload();
+    final enabled = p.getBool('notif_enabled') ?? true;
+    final data = Map.from(e.snapshot.value as Map);
+    if (enabled) {
+      final isVid = data['isVideo'] == true;
+      await showMessageNotification(
+        data['callerName'] ?? 'Incoming Call',
+        isVid ? '📹 Incoming Video Call...' : '📞 Incoming Audio Call...',
+      );
+    }
+  });
+}
+
+Future<void> initBackgroundService() async {
+  try {
+    final service = FlutterBackgroundService();
+    await service.configure(
+      androidConfiguration: AndroidConfiguration(
+        onStart: onBgStart,
+        autoStart: true,
+        isForegroundMode: true,
+        notificationChannelId: 'hello_bg_service',
+        initialNotificationTitle: 'Hello',
+        initialNotificationContent: 'Connected for messages & calls',
+        foregroundServiceNotificationId: 888,
+      ),
+      iosConfiguration: IosConfiguration(autoStart: false),
+    );
+  } catch (e) {
+    debugPrint('Background service skipped: $e');
+  }
+}
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   String? initError;
@@ -92,6 +167,7 @@ void main() async {
     initError = e.toString();
   }
   await initNotifications();
+  await initBackgroundService();
   runApp(HelloApp(initError: initError));
 }
 
@@ -173,6 +249,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
     _currentName = widget.myName;
     WidgetsBinding.instance.addObserver(this);
     requestNotifPermissionSafe();
+    FlutterBackgroundService().startService();
     _setOnline(true);
     _listenForIncomingNotifications();
     _listenForIncomingCalls();
@@ -241,21 +318,32 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
     });
   }
 
-  void _answerIncomingCall() {
+  Future<void> _answerIncomingCall() async {
     final call = _incomingCall;
     if (call == null) return;
     setState(() => _incomingCall = null);
+    final callerPhone = call['callerPhone'].toString();
+    final callerName = call['callerName'].toString();
+    final isVideo = call['isVideo'] == true;
+
+    await _db
+        .child('recent_chats')
+        .child(widget.myPhone)
+        .child(callerPhone)
+        .update({'missedCall': false});
+
+    if (!mounted) return;
     Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => CallScreen(
           myPhone: widget.myPhone,
           myName: _currentName,
-          peerPhone: call['callerPhone'].toString(),
-          peerName: call['callerName'].toString(),
+          peerPhone: callerPhone,
+          peerName: callerName,
           callId: call['callId'].toString(),
           isCaller: false,
-          isVideo: call['isVideo'] == true,
+          isVideo: isVideo,
         ),
       ),
     );
@@ -266,10 +354,24 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
     setState(() => _incomingCall = null);
     if (call == null) return;
     try {
+      final callerPhone = call['callerPhone'].toString();
+      final callerName = call['callerName'].toString();
+      final isVideo = call['isVideo'] == true;
       await _db
           .child('calls')
           .child(call['callId'].toString())
           .update({'status': 'rejected'});
+      await _db
+          .child('recent_chats')
+          .child(widget.myPhone)
+          .child(callerPhone)
+          .set({
+        'peerPhone': callerPhone,
+        'peerName': callerName,
+        'missedCall': true,
+        'missedVideo': isVideo,
+        'timestamp': DateTime.now().millisecondsSinceEpoch,
+      });
       await _db.child('incoming_calls').child(widget.myPhone).remove();
     } catch (_) {}
   }
