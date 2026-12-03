@@ -13,6 +13,8 @@ import 'package:intl/intl.dart';
 import 'package:flutter_sound/flutter_sound.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'main.dart';
+import 'glass_widgets.dart';
+import 'call_screen.dart';
 
 class ChatScreen extends StatefulWidget {
   final String myPhone;
@@ -91,6 +93,25 @@ class _ChatScreenState extends State<ChatScreen> {
     super.dispose();
   }
 
+  void _startCall({required bool isVideo}) {
+    final callId =
+        '${widget.myPhone}_${widget.peerPhone}_${DateTime.now().millisecondsSinceEpoch}';
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => CallScreen(
+          myPhone: widget.myPhone,
+          myName: widget.myName,
+          peerPhone: widget.peerPhone,
+          peerName: widget.peerName,
+          callId: callId,
+          isCaller: true,
+          isVideo: isVideo,
+        ),
+      ),
+    );
+  }
+
   Future<void> _sendMessage({
     required String type,
     String? text,
@@ -98,25 +119,23 @@ class _ChatScreenState extends State<ChatScreen> {
     String? fileName,
     int? durationSec,
   }) async {
-    if (widget.myPhone != widget.peerPhone) {
-      final blockedByPeer = await _db
-          .child('blocked')
-          .child(widget.peerPhone)
-          .child(widget.myPhone)
-          .get();
-      if (blockedByPeer.exists) {
-        _snack('You are blocked by this user.');
-        return;
-      }
-      final blockedByMe = await _db
-          .child('blocked')
-          .child(widget.myPhone)
-          .child(widget.peerPhone)
-          .get();
-      if (blockedByMe.exists) {
-        _snack('You blocked this number. Unblock in Chat Settings.');
-        return;
-      }
+    final blockedByPeer = await _db
+        .child('blocked')
+        .child(widget.peerPhone)
+        .child(widget.myPhone)
+        .get();
+    if (blockedByPeer.exists) {
+      _snack('You are blocked by this user.');
+      return;
+    }
+    final blockedByMe = await _db
+        .child('blocked')
+        .child(widget.myPhone)
+        .child(widget.peerPhone)
+        .get();
+    if (blockedByMe.exists) {
+      _snack('You blocked this number. Unblock in Chat Settings.');
+      return;
     }
 
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -142,65 +161,68 @@ class _ChatScreenState extends State<ChatScreen> {
                 ? 'Voice message (${durationSec ?? 0}s)'
                 : 'PDF: $fileName'));
 
-    if (widget.myPhone != widget.peerPhone) {
-      await _db
-          .child('deleted_friends')
-          .child(widget.peerPhone)
-          .child(widget.myPhone)
-          .remove();
+    await _db
+        .child('deleted_friends')
+        .child(widget.peerPhone)
+        .child(widget.myPhone)
+        .remove();
+    await _db
+        .child('hidden_items')
+        .child(widget.peerPhone)
+        .child(widget.myPhone)
+        .remove();
 
-      final acceptedSnap = await _db
+    final acceptedSnap = await _db
+        .child('recent_chats')
+        .child(widget.peerPhone)
+        .child(widget.myPhone)
+        .get();
+
+    await _db
+        .child('recent_chats')
+        .child(widget.myPhone)
+        .child(widget.peerPhone)
+        .set({
+      'peerPhone': widget.peerPhone,
+      'peerName': widget.peerName,
+      'lastMessage': preview,
+      'timestamp': now,
+    });
+
+    if (acceptedSnap.exists) {
+      await _db
           .child('recent_chats')
           .child(widget.peerPhone)
           .child(widget.myPhone)
-          .get();
-
-      await _db
-          .child('recent_chats')
-          .child(widget.myPhone)
-          .child(widget.peerPhone)
           .set({
-        'peerPhone': widget.peerPhone,
-        'peerName': widget.peerName,
+        'peerPhone': widget.myPhone,
+        'peerName': widget.myName,
         'lastMessage': preview,
         'timestamp': now,
       });
 
-      if (acceptedSnap.exists) {
-        await _db
-            .child('recent_chats')
-            .child(widget.peerPhone)
-            .child(widget.myPhone)
-            .set({
-          'peerPhone': widget.myPhone,
-          'peerName': widget.myName,
-          'lastMessage': preview,
-          'timestamp': now,
-        });
+      await _db.child('notifications').child(widget.peerPhone).push().set({
+        'senderName': widget.myName,
+        'preview': preview,
+        'timestamp': now,
+      });
+    } else {
+      await _db
+          .child('chat_requests')
+          .child(widget.peerPhone)
+          .child(widget.myPhone)
+          .set({
+        'senderPhone': widget.myPhone,
+        'senderName': widget.myName,
+        'preview': preview,
+        'timestamp': now,
+      });
 
-        await _db.child('notifications').child(widget.peerPhone).push().set({
-          'senderName': widget.myName,
-          'preview': preview,
-          'timestamp': now,
-        });
-      } else {
-        await _db
-            .child('chat_requests')
-            .child(widget.peerPhone)
-            .child(widget.myPhone)
-            .set({
-          'senderPhone': widget.myPhone,
-          'senderName': widget.myName,
-          'preview': preview,
-          'timestamp': now,
-        });
-
-        await _db.child('notifications').child(widget.peerPhone).push().set({
-          'senderName': 'New Chat Request',
-          'preview': '${widget.myName}: $preview',
-          'timestamp': now,
-        });
-      }
+      await _db.child('notifications').child(widget.peerPhone).push().set({
+        'senderName': 'New Chat Request',
+        'preview': '${widget.myName}: $preview',
+        'timestamp': now,
+      });
     }
   }
 
@@ -392,22 +414,55 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   void _confirmDeleteMessage(String msgId) {
-    showDialog(
+    showGlassDialog(
       context: context,
-      builder: (_) => AlertDialog(
-        title: const Text('Delete Message?'),
-        content: const Text('Do you want to delete this message?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.delete_outline_rounded,
+              color: Colors.redAccent, size: 36),
+          const SizedBox(height: 10),
+          const Text(
+            'Delete Message?',
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 20,
+              fontWeight: FontWeight.bold,
+            ),
           ),
-          TextButton(
-            onPressed: () {
-              _db.child('chats').child(_chatId).child(msgId).remove();
-              Navigator.pop(context);
-            },
-            child: const Text('Delete', style: TextStyle(color: Colors.red)),
+          const SizedBox(height: 8),
+          Text(
+            'Do you want to delete this message?',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: Colors.grey[300]),
+          ),
+          const SizedBox(height: 20),
+          Row(
+            children: [
+              Expanded(
+                child: TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('Cancel',
+                      style: TextStyle(color: Colors.white70)),
+                ),
+              ),
+              Expanded(
+                child: ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.redAccent,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  onPressed: () {
+                    _db.child('chats').child(_chatId).child(msgId).remove();
+                    Navigator.pop(context);
+                  },
+                  child: const Text('Delete'),
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -442,7 +497,7 @@ class _ChatScreenState extends State<ChatScreen> {
               final d = Map.from(snap.data!.snapshot.value as Map);
               online = d['online'] == true;
               hideNum = d['hideNumber'] == true;
-              if (widget.myPhone != widget.peerPhone && d['name'] != null) {
+              if (d['name'] != null) {
                 liveName = d['name'].toString();
               }
             }
@@ -452,24 +507,21 @@ class _ChatScreenState extends State<ChatScreen> {
                 Text(liveName, style: const TextStyle(fontSize: 18)),
                 Row(
                   children: [
-                    if (widget.myPhone != widget.peerPhone)
-                      Container(
-                        width: 8,
-                        height: 8,
-                        margin: const EdgeInsets.only(right: 5),
-                        decoration: BoxDecoration(
-                          color: online ? Colors.greenAccent : Colors.redAccent,
-                          shape: BoxShape.circle,
-                        ),
+                    Container(
+                      width: 8,
+                      height: 8,
+                      margin: const EdgeInsets.only(right: 5),
+                      decoration: BoxDecoration(
+                        color: online ? Colors.greenAccent : Colors.redAccent,
+                        shape: BoxShape.circle,
                       ),
+                    ),
                     Text(
-                      widget.myPhone == widget.peerPhone
-                          ? 'Saved Messages'
-                          : (online
-                              ? 'Online'
-                              : (hideNum
-                                  ? 'Hidden Number'
-                                  : 'Offline - ${widget.peerPhone}')),
+                      online
+                          ? 'Online'
+                          : (hideNum
+                              ? 'Hidden Number'
+                              : 'Offline - ${widget.peerPhone}'),
                       style:
                           const TextStyle(fontSize: 12, color: Colors.white70),
                     ),
@@ -479,6 +531,18 @@ class _ChatScreenState extends State<ChatScreen> {
             );
           },
         ),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.call_rounded),
+            tooltip: 'Audio Call',
+            onPressed: () => _startCall(isVideo: false),
+          ),
+          IconButton(
+            icon: const Icon(Icons.videocam_rounded),
+            tooltip: 'Video Call',
+            onPressed: () => _startCall(isVideo: true),
+          ),
+        ],
       ),
       body: Column(
         children: [
