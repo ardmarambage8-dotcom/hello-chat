@@ -6,9 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:file_picker/file_picker.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:open_filex/open_filex.dart';
 import 'package:intl/intl.dart';
 import 'package:flutter_sound/flutter_sound.dart';
 import 'package:audioplayers/audioplayers.dart';
@@ -93,9 +91,63 @@ class _ChatScreenState extends State<ChatScreen> {
     super.dispose();
   }
 
-  void _startCall({required bool isVideo}) {
-    final callId =
-        '${widget.myPhone}_${widget.peerPhone}_${DateTime.now().millisecondsSinceEpoch}';
+  Future<void> _syncRecentChatsBothSides({
+    required int now,
+    required bool isCall,
+    bool isVideo = false,
+  }) async {
+    await _db
+        .child('deleted_friends')
+        .child(widget.peerPhone)
+        .child(widget.myPhone)
+        .remove();
+    await _db
+        .child('deleted_friends')
+        .child(widget.myPhone)
+        .child(widget.peerPhone)
+        .remove();
+    await _db
+        .child('hidden_items')
+        .child(widget.peerPhone)
+        .child(widget.myPhone)
+        .remove();
+    await _db
+        .child('hidden_items')
+        .child(widget.myPhone)
+        .child(widget.peerPhone)
+        .remove();
+
+    await _db
+        .child('recent_chats')
+        .child(widget.myPhone)
+        .child(widget.peerPhone)
+        .set({
+      'peerPhone': widget.peerPhone,
+      'peerName': widget.peerName,
+      'missedCall': false,
+      'timestamp': now,
+    });
+
+    await _db
+        .child('recent_chats')
+        .child(widget.peerPhone)
+        .child(widget.myPhone)
+        .set({
+      'peerPhone': widget.myPhone,
+      'peerName': widget.myName,
+      if (isCall) 'missedCall': true,
+      if (isCall) 'missedVideo': isVideo,
+      'timestamp': now,
+    });
+  }
+
+  Future<void> _startCall({required bool isVideo}) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    await _syncRecentChatsBothSides(
+        now: now, isCall: true, isVideo: isVideo);
+
+    if (!mounted) return;
+    final callId = '${widget.myPhone}_${widget.peerPhone}_$now';
     Navigator.push(
       context,
       MaterialPageRoute(
@@ -157,73 +209,15 @@ class _ChatScreenState extends State<ChatScreen> {
         ? (text ?? '')
         : (type == 'image'
             ? 'Photo'
-            : (type == 'voice'
-                ? 'Voice message (${durationSec ?? 0}s)'
-                : 'PDF: $fileName'));
+            : 'Voice message (${durationSec ?? 0}s)');
 
-    await _db
-        .child('deleted_friends')
-        .child(widget.peerPhone)
-        .child(widget.myPhone)
-        .remove();
-    await _db
-        .child('hidden_items')
-        .child(widget.peerPhone)
-        .child(widget.myPhone)
-        .remove();
+    await _syncRecentChatsBothSides(now: now, isCall: false);
 
-    final acceptedSnap = await _db
-        .child('recent_chats')
-        .child(widget.peerPhone)
-        .child(widget.myPhone)
-        .get();
-
-    await _db
-        .child('recent_chats')
-        .child(widget.myPhone)
-        .child(widget.peerPhone)
-        .set({
-      'peerPhone': widget.peerPhone,
-      'peerName': widget.peerName,
-      'lastMessage': preview,
+    await _db.child('notifications').child(widget.peerPhone).push().set({
+      'senderName': widget.myName,
+      'preview': preview,
       'timestamp': now,
     });
-
-    if (acceptedSnap.exists) {
-      await _db
-          .child('recent_chats')
-          .child(widget.peerPhone)
-          .child(widget.myPhone)
-          .set({
-        'peerPhone': widget.myPhone,
-        'peerName': widget.myName,
-        'lastMessage': preview,
-        'timestamp': now,
-      });
-
-      await _db.child('notifications').child(widget.peerPhone).push().set({
-        'senderName': widget.myName,
-        'preview': preview,
-        'timestamp': now,
-      });
-    } else {
-      await _db
-          .child('chat_requests')
-          .child(widget.peerPhone)
-          .child(widget.myPhone)
-          .set({
-        'senderPhone': widget.myPhone,
-        'senderName': widget.myName,
-        'preview': preview,
-        'timestamp': now,
-      });
-
-      await _db.child('notifications').child(widget.peerPhone).push().set({
-        'senderName': 'New Chat Request',
-        'preview': '${widget.myName}: $preview',
-        'timestamp': now,
-      });
-    }
   }
 
   Future<void> _sendText() async {
@@ -354,45 +348,6 @@ class _ChatScreenState extends State<ChatScreen> {
       _snack('Failed to send photo: $e');
     }
     if (mounted) setState(() => _uploading = false);
-  }
-
-  Future<void> _pickAndSendPdf() async {
-    final result = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: ['pdf'],
-    );
-    if (result == null || result.files.single.path == null) return;
-
-    setState(() => _uploading = true);
-    try {
-      final file = File(result.files.single.path!);
-      final bytes = await file.readAsBytes();
-      if (bytes.length > 3500000) {
-        _snack('PDF must be smaller than 3.5MB.');
-      } else {
-        final b64 = base64Encode(bytes);
-        await _sendMessage(
-          type: 'pdf',
-          fileBase64: b64,
-          fileName: result.files.single.name,
-        );
-      }
-    } catch (e) {
-      _snack('Failed to send PDF: $e');
-    }
-    if (mounted) setState(() => _uploading = false);
-  }
-
-  Future<void> _openPdf(String b64, String fileName) async {
-    try {
-      final bytes = base64Decode(b64);
-      final dir = await getTemporaryDirectory();
-      final file = File('${dir.path}/$fileName');
-      await file.writeAsBytes(bytes);
-      await OpenFilex.open(file.path);
-    } catch (e) {
-      _snack('Cannot open PDF: $e');
-    }
   }
 
   void _openFullImage(Uint8List bytes) {
@@ -692,34 +647,6 @@ class _ChatScreenState extends State<ChatScreen> {
                                   );
                                 }),
                               ],
-                              if (type == 'pdf') ...[
-                                InkWell(
-                                  onTap: () => _openPdf(
-                                      m['fileBase64'] ?? '',
-                                      m['fileName'] ?? 'document.pdf'),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      const Icon(Icons.picture_as_pdf,
-                                          color: Colors.red, size: 32),
-                                      const SizedBox(width: 8),
-                                      Flexible(
-                                        child: Text(
-                                          m['fileName'] ?? 'PDF Document',
-                                          style: TextStyle(
-                                            fontWeight: FontWeight.bold,
-                                            decoration:
-                                                TextDecoration.underline,
-                                            color: isDark
-                                                ? Colors.white
-                                                : Colors.black87,
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
                               const SizedBox(height: 4),
                               Text(
                                 timeStr,
@@ -740,7 +667,7 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
           ),
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
             color: isDark ? const Color(0xFF1A1D24) : const Color(0xFFF7F2EC),
             child: _isRecording
                 ? Row(
@@ -775,15 +702,10 @@ class _ChatScreenState extends State<ChatScreen> {
                 : Row(
                     children: [
                       IconButton(
-                        icon: const Icon(Icons.photo, color: kPrimaryBlue),
+                        icon: const Icon(Icons.image_rounded,
+                            color: kPrimaryBlue, size: 26),
                         tooltip: 'Send Photo',
                         onPressed: _uploading ? null : _pickAndSendPhoto,
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.picture_as_pdf,
-                            color: Colors.red),
-                        tooltip: 'Send PDF',
-                        onPressed: _uploading ? null : _pickAndSendPdf,
                       ),
                       Expanded(
                         child: TextField(
