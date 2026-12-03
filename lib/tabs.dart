@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_database/firebase_database.dart';
@@ -7,6 +8,7 @@ import 'main.dart';
 import 'auth_screens.dart';
 import 'chat_screen.dart';
 import 'glass_widgets.dart';
+import 'call_screen.dart';
 
 class ChatsTab extends StatelessWidget {
   final String myPhone;
@@ -21,20 +23,17 @@ class ChatsTab extends StatelessWidget {
   Future<void> _acceptRequest(BuildContext context, Map req) async {
     final peerPhone = req['senderPhone'].toString();
     final peerName = req['senderName'].toString();
-    final preview = req['preview'].toString();
     final ts = req['timestamp'] ?? DateTime.now().millisecondsSinceEpoch;
 
     await _db.child('recent_chats').child(myPhone).child(peerPhone).set({
       'peerPhone': peerPhone,
       'peerName': peerName,
-      'lastMessage': preview,
       'timestamp': ts,
     });
 
     await _db.child('recent_chats').child(peerPhone).child(myPhone).set({
       'peerPhone': myPhone,
       'peerName': myName,
-      'lastMessage': preview,
       'timestamp': ts,
     });
 
@@ -62,6 +61,45 @@ class ChatsTab extends StatelessWidget {
     await _db.child('chats').child(chatId).remove();
   }
 
+  Future<void> _directCallFromMenu(
+    BuildContext context, {
+    required String peerPhone,
+    required String peerName,
+    required bool isVideo,
+  }) async {
+    Navigator.pop(context);
+    final now = DateTime.now().millisecondsSinceEpoch;
+    await _db
+        .child('recent_chats')
+        .child(myPhone)
+        .child(peerPhone)
+        .update({'missedCall': false, 'timestamp': now});
+    await _db.child('recent_chats').child(peerPhone).child(myPhone).set({
+      'peerPhone': myPhone,
+      'peerName': myName,
+      'missedCall': true,
+      'missedVideo': isVideo,
+      'timestamp': now,
+    });
+
+    if (!context.mounted) return;
+    final callId = '${myPhone}_${peerPhone}_$now';
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => CallScreen(
+          myPhone: myPhone,
+          myName: myName,
+          peerPhone: peerPhone,
+          peerName: peerName,
+          callId: callId,
+          isCaller: true,
+          isVideo: isVideo,
+        ),
+      ),
+    );
+  }
+
   void _showGlassChatOptions(
       BuildContext context, String peerPhone, String peerName) {
     showGlassDialog(
@@ -79,10 +117,60 @@ class ChatsTab extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           Text(
-            'Choose an action for this chat',
+            'Quick Call or Manage Chat',
             style: TextStyle(color: Colors.grey[300], fontSize: 13),
           ),
-          const SizedBox(height: 22),
+          const SizedBox(height: 20),
+          Row(
+            children: [
+              Expanded(
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.green.withOpacity(0.75),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      side: BorderSide(color: Colors.white.withOpacity(0.3)),
+                    ),
+                  ),
+                  onPressed: () => _directCallFromMenu(
+                    context,
+                    peerPhone: peerPhone,
+                    peerName: peerName,
+                    isVideo: false,
+                  ),
+                  icon: const Icon(Icons.call_rounded),
+                  label: const Text('Call',
+                      style: TextStyle(fontWeight: FontWeight.bold)),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: kPrimaryBlue.withOpacity(0.85),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      side: BorderSide(color: Colors.white.withOpacity(0.3)),
+                    ),
+                  ),
+                  onPressed: () => _directCallFromMenu(
+                    context,
+                    peerPhone: peerPhone,
+                    peerName: peerName,
+                    isVideo: true,
+                  ),
+                  icon: const Icon(Icons.videocam_rounded),
+                  label: const Text('Video',
+                      style: TextStyle(fontWeight: FontWeight.bold)),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
           Row(
             children: [
               Expanded(
@@ -214,7 +302,6 @@ class ChatsTab extends StatelessWidget {
                       ...requests.map((r) {
                         final sPhone = r['senderPhone'].toString();
                         final sName = r['senderName'].toString();
-                        final prev = r['preview'].toString();
                         return Card(
                           margin: const EdgeInsets.symmetric(
                               horizontal: 10, vertical: 4),
@@ -229,8 +316,6 @@ class ChatsTab extends StatelessWidget {
                             title: Text('$sName ($sPhone)',
                                 style: const TextStyle(
                                     fontWeight: FontWeight.bold)),
-                            subtitle: Text('Message: $prev',
-                                maxLines: 1, overflow: TextOverflow.ellipsis),
                             trailing: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
@@ -256,7 +341,8 @@ class ChatsTab extends StatelessWidget {
                     ...chatItems.map((c) {
                       final peerPhone = (c['peerPhone'] ?? '').toString();
                       final peerName = (c['peerName'] ?? peerPhone).toString();
-                      final lastMsg = (c['lastMessage'] ?? '').toString();
+                      final hasMissedCall = c['missedCall'] == true;
+                      final missedVideo = c['missedVideo'] == true;
                       final ts = (c['timestamp'] ?? 0) as int;
                       final timeStr = ts > 0
                           ? DateFormat('hh:mm a')
@@ -266,31 +352,108 @@ class ChatsTab extends StatelessWidget {
                       return Column(
                         children: [
                           ListTile(
-                            leading: CircleAvatar(
-                              radius: 24,
-                              backgroundColor: kPrimaryBlue,
-                              child: Text(
-                                peerName.isNotEmpty
-                                    ? peerName[0].toUpperCase()
-                                    : '?',
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 18,
+                            contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 16, vertical: 6),
+                            leading: Stack(
+                              children: [
+                                CircleAvatar(
+                                  radius: 24,
+                                  backgroundColor: kPrimaryBlue,
+                                  child: Text(
+                                    peerName.isNotEmpty
+                                        ? peerName[0].toUpperCase()
+                                        : '?',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 18,
+                                    ),
+                                  ),
                                 ),
+                                if (hasMissedCall)
+                                  Positioned(
+                                    right: 0,
+                                    top: 0,
+                                    child: Container(
+                                      width: 13,
+                                      height: 13,
+                                      decoration: BoxDecoration(
+                                        color: Colors.redAccent,
+                                        shape: BoxShape.circle,
+                                        border: Border.all(
+                                            color: Colors.white, width: 1.8),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            title: Text(
+                              peerName,
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 17,
+                                color: hasMissedCall ? Colors.redAccent : null,
                               ),
                             ),
-                            title: Text(peerName,
-                                style: const TextStyle(
-                                    fontWeight: FontWeight.bold)),
-                            subtitle: Text(lastMsg,
-                                maxLines: 1, overflow: TextOverflow.ellipsis),
-                            trailing: Text(timeStr,
-                                style: TextStyle(
-                                    fontSize: 12, color: Colors.grey[500])),
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (hasMissedCall) ...[
+                                  ClipRRect(
+                                    borderRadius: BorderRadius.circular(14),
+                                    child: BackdropFilter(
+                                      filter: ImageFilter.blur(
+                                          sigmaX: 10, sigmaY: 10),
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 10, vertical: 5),
+                                        decoration: BoxDecoration(
+                                          color: Colors.redAccent
+                                              .withOpacity(0.22),
+                                          borderRadius:
+                                              BorderRadius.circular(14),
+                                          border: Border.all(
+                                            color: Colors.redAccent
+                                                .withOpacity(0.75),
+                                            width: 1.2,
+                                          ),
+                                        ),
+                                        child: Icon(
+                                          missedVideo
+                                              ? Icons.missed_video_call_rounded
+                                              : Icons.phone_missed_rounded,
+                                          color: Colors.redAccent,
+                                          size: 20,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                ],
+                                Text(
+                                  timeStr,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: hasMissedCall
+                                        ? Colors.redAccent
+                                        : Colors.grey[500],
+                                    fontWeight: hasMissedCall
+                                        ? FontWeight.bold
+                                        : FontWeight.normal,
+                                  ),
+                                ),
+                              ],
+                            ),
                             onLongPress: () => _showGlassChatOptions(
                                 context, peerPhone, peerName),
                             onTap: () {
+                              if (hasMissedCall) {
+                                _db
+                                    .child('recent_chats')
+                                    .child(myPhone)
+                                    .child(peerPhone)
+                                    .update({'missedCall': false});
+                              }
                               Navigator.push(
                                 context,
                                 MaterialPageRoute(
@@ -729,7 +892,7 @@ class SettingsTab extends StatelessWidget {
               leading: const Icon(Icons.info_outline, color: kPrimaryBlue),
               title: const Text('About',
                   style: TextStyle(fontWeight: FontWeight.bold)),
-              subtitle: const Text('Hello Group • Version 2.0.0'),
+              subtitle: const Text('Hello Group • Version 2.1.0'),
               trailing: const Icon(Icons.chevron_right),
               onTap: () {
                 showGlassDialog(
@@ -754,7 +917,7 @@ class SettingsTab extends StatelessWidget {
                       ),
                       const SizedBox(height: 6),
                       const Text(
-                        'Version 2.0.0',
+                        'Version 2.1.0',
                         style: TextStyle(
                             color: Colors.lightBlueAccent,
                             fontWeight: FontWeight.w600),
