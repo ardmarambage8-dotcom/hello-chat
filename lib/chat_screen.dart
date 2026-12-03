@@ -146,6 +146,16 @@ class _ChatScreenState extends State<ChatScreen> {
     await _syncRecentChatsBothSides(
         now: now, isCall: true, isVideo: isVideo);
 
+    // Send Call Notification through the same reliable notifications node
+    await _db.child('notifications').child(widget.peerPhone).push().set({
+      'senderName': widget.myName,
+      'preview': isVideo
+          ? '📹 Incoming Video Call...'
+          : '📞 Incoming Audio Call...',
+      'isCall': true,
+      'timestamp': now,
+    });
+
     if (!mounted) return;
     final callId = '${widget.myPhone}_${widget.peerPhone}_$now';
     Navigator.push(
@@ -216,6 +226,7 @@ class _ChatScreenState extends State<ChatScreen> {
     await _db.child('notifications').child(widget.peerPhone).push().set({
       'senderName': widget.myName,
       'preview': preview,
+      'isCall': false,
       'timestamp': now,
     });
   }
