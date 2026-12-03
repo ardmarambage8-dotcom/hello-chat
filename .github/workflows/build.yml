@@ -114,7 +114,7 @@ jobs:
               with open('android/app/build.gradle', 'w') as f:
                   f.write(g)
 
-          # 5. Patch AndroidManifest.xml (includes Audio, Camera & Bluetooth permissions for WebRTC Calls)
+          # 5. Patch AndroidManifest.xml (Audio, Camera, WebRTC & Background Service)
           manifest_path = 'android/app/src/main/AndroidManifest.xml'
           with open(manifest_path) as f:
               m = f.read()
@@ -128,9 +128,18 @@ jobs:
               <uses-permission android:name="android.permission.BLUETOOTH"/>
               <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
               <uses-permission android:name="android.permission.VIBRATE"/>
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+              <uses-permission android:name="android.permission.WAKE_LOCK"/>
               <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
               <application'''
           m = m.replace('<application', perms, 1)
+          svc = '''<service
+                  android:name="id.flutter.flutter_background_service.BackgroundService"
+                  android:foregroundServiceType="dataSync"
+                  android:exported="true" />
+              </application>'''
+          m = m.replace('</application>', svc, 1)
           with open(manifest_path, 'w') as f:
               f.write(m)
           EOF
