@@ -82,6 +82,15 @@ class ChatsTab extends StatelessWidget {
       'timestamp': now,
     });
 
+    await _db.child('notifications').child(peerPhone).push().set({
+      'senderName': myName,
+      'preview': isVideo
+          ? '📹 Incoming Video Call...'
+          : '📞 Incoming Audio Call...',
+      'isCall': true,
+      'timestamp': now,
+    });
+
     if (!context.mounted) return;
     final callId = '${myPhone}_${peerPhone}_$now';
     Navigator.push(
