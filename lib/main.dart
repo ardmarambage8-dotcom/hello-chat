@@ -8,6 +8,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'firebase_options.dart';
 import 'auth_screens.dart';
 import 'tabs.dart';
+import 'glass_widgets.dart';
+import 'call_screen.dart';
 
 const String kDbUrl =
     'https://hello-chat-app-36ce0-default-rtdb.asia-southeast1.firebasedatabase.app';
@@ -158,6 +160,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
   int _currentIndex = 0;
   late String _currentName;
   StreamSubscription? _notifySub;
+  StreamSubscription? _callSub;
+  Map<String, dynamic>? _incomingCall;
 
   DatabaseReference get _db =>
       FirebaseDatabase.instanceFor(app: Firebase.app(), databaseURL: kDbUrl)
@@ -171,12 +175,14 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
     requestNotifPermissionSafe();
     _setOnline(true);
     _listenForIncomingNotifications();
+    _listenForIncomingCalls();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _notifySub?.cancel();
+    _callSub?.cancel();
     super.dispose();
   }
 
@@ -219,6 +225,55 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
     });
   }
 
+  void _listenForIncomingCalls() {
+    _callSub = _db
+        .child('incoming_calls')
+        .child(widget.myPhone)
+        .onValue
+        .listen((event) {
+      if (!mounted) return;
+      if (event.snapshot.value == null) {
+        setState(() => _incomingCall = null);
+      } else {
+        final map = Map<String, dynamic>.from(event.snapshot.value as Map);
+        setState(() => _incomingCall = map);
+      }
+    });
+  }
+
+  void _answerIncomingCall() {
+    final call = _incomingCall;
+    if (call == null) return;
+    setState(() => _incomingCall = null);
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => CallScreen(
+          myPhone: widget.myPhone,
+          myName: _currentName,
+          peerPhone: call['callerPhone'].toString(),
+          peerName: call['callerName'].toString(),
+          callId: call['callId'].toString(),
+          isCaller: false,
+          isVideo: call['isVideo'] == true,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _rejectIncomingCall() async {
+    final call = _incomingCall;
+    setState(() => _incomingCall = null);
+    if (call == null) return;
+    try {
+      await _db
+          .child('calls')
+          .child(call['callId'].toString())
+          .update({'status': 'rejected'});
+      await _db.child('incoming_calls').child(widget.myPhone).remove();
+    } catch (_) {}
+  }
+
   Future<void> _logout() async {
     await _setOnline(false);
     final prefs = await SharedPreferences.getInstance();
@@ -246,25 +301,36 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
       ),
     ];
 
-    return Scaffold(
-      extendBody: true,
-      appBar: AppBar(
-        backgroundColor: isDark ? const Color(0xFF1565C0) : kPrimaryBlue,
-        foregroundColor: Colors.white,
-        elevation: 1,
-        title: Text(
-          titles[_currentIndex],
-          style: const TextStyle(fontWeight: FontWeight.bold),
+    return Stack(
+      children: [
+        Scaffold(
+          extendBody: true,
+          appBar: AppBar(
+            backgroundColor: isDark ? const Color(0xFF1565C0) : kPrimaryBlue,
+            foregroundColor: Colors.white,
+            elevation: 1,
+            title: Text(
+              titles[_currentIndex],
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
+          ),
+          body: Padding(
+            padding: const EdgeInsets.only(bottom: 86),
+            child: IndexedStack(index: _currentIndex, children: pages),
+          ),
+          bottomNavigationBar: DarkGlassLensNavBar(
+            currentIndex: _currentIndex,
+            onTap: (idx) => setState(() => _currentIndex = idx),
+          ),
         ),
-      ),
-      body: Padding(
-        padding: const EdgeInsets.only(bottom: 86),
-        child: IndexedStack(index: _currentIndex, children: pages),
-      ),
-      bottomNavigationBar: DarkGlassLensNavBar(
-        currentIndex: _currentIndex,
-        onTap: (idx) => setState(() => _currentIndex = idx),
-      ),
+        if (_incomingCall != null)
+          EdgeIncomingCallPill(
+            callerName: (_incomingCall!['callerName'] ?? 'Incoming').toString(),
+            isVideo: _incomingCall!['isVideo'] == true,
+            onAnswer: _answerIncomingCall,
+            onReject: _rejectIncomingCall,
+          ),
+      ],
     );
   }
 }
