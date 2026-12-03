@@ -90,7 +90,7 @@ jobs:
                   resized = src_img.resize((px, px), Image.LANCZOS)
                   resized.save(os.path.join(target_dir, 'ic_launcher.png'), 'PNG')
 
-          # 4. Patch app/build.gradle cleanly (minSdk 24 required by flutter_sound)
+          # 4. Patch app/build.gradle cleanly (minSdk 24)
           if os.path.exists('android/app/build.gradle.kts'):
               with open('android/app/build.gradle.kts') as f:
                   g = f.read()
@@ -114,7 +114,7 @@ jobs:
               with open('android/app/build.gradle', 'w') as f:
                   f.write(g)
 
-          # 5. Patch AndroidManifest.xml (includes RECORD_AUDIO for Voice Messages)
+          # 5. Patch AndroidManifest.xml (includes Audio, Camera & Bluetooth permissions for WebRTC Calls)
           manifest_path = 'android/app/src/main/AndroidManifest.xml'
           with open(manifest_path) as f:
               m = f.read()
@@ -122,6 +122,10 @@ jobs:
           m = re.sub(r'android:label="[^"]*"', 'android:label="Hello"', m)
           perms = '''<uses-permission android:name="android.permission.INTERNET"/>
               <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+              <uses-permission android:name="android.permission.CAMERA"/>
+              <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+              <uses-permission android:name="android.permission.BLUETOOTH"/>
               <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
               <uses-permission android:name="android.permission.VIBRATE"/>
               <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
