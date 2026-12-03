@@ -132,7 +132,16 @@ void onBgStart(ServiceInstance service) async {
     await p.reload();
     final enabled = p.getBool('notif_enabled') ?? true;
     final data = Map.from(e.snapshot.value as Map);
-    if (enabled) {
+    final senderPhone = (data['senderPhone'] ?? '').toString();
+
+    bool isLocked = false;
+    if (senderPhone.isNotEmpty) {
+      final lockSnap =
+          await db.child('locked_items').child(myPhone).child(senderPhone).get();
+      isLocked = lockSnap.exists;
+    }
+
+    if (enabled && !isLocked) {
       await showMessageNotification(
         data['senderName'] ?? 'Hello',
         data['preview'] ?? 'New message',
@@ -297,7 +306,19 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
       final prefs = await SharedPreferences.getInstance();
       final enabled = prefs.getBool('notif_enabled') ?? true;
       final data = Map.from(e.snapshot.value as Map);
-      if (enabled) {
+      final senderPhone = (data['senderPhone'] ?? '').toString();
+
+      bool isLocked = false;
+      if (senderPhone.isNotEmpty) {
+        final lockSnap = await _db
+            .child('locked_items')
+            .child(widget.myPhone)
+            .child(senderPhone)
+            .get();
+        isLocked = lockSnap.exists;
+      }
+
+      if (enabled && !isLocked) {
         await showMessageNotification(
           data['senderName'] ?? 'Hello',
           data['preview'] ?? 'New message',
@@ -313,13 +334,26 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
         .child('incoming_calls')
         .child(widget.myPhone)
         .onValue
-        .listen((event) {
+        .listen((event) async {
       if (!mounted) return;
       if (event.snapshot.value == null) {
         setState(() => _incomingCall = null);
       } else {
         final map = Map<String, dynamic>.from(event.snapshot.value as Map);
-        setState(() => _incomingCall = map);
+        final callerPhone = (map['callerPhone'] ?? '').toString();
+        if (callerPhone.isNotEmpty) {
+          final lockSnap = await _db
+              .child('locked_items')
+              .child(widget.myPhone)
+              .child(callerPhone)
+              .get();
+          if (lockSnap.exists) {
+            // Silently hide call pill for locked contacts
+            if (mounted) setState(() => _incomingCall = null);
+            return;
+          }
+        }
+        if (mounted) setState(() => _incomingCall = map);
       }
     });
   }
